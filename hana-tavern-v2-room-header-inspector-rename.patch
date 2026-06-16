@@ -1,0 +1,234 @@
+diff --git a/assets/v2-app.js b/assets/v2-app.js
+index f29a126..c71e8f3 100644
+--- a/assets/v2-app.js
++++ b/assets/v2-app.js
+@@ -258,6 +258,16 @@
+     members = members || [];
+     return members.map(function(m){ return '<span class="avatar-stack-item' + (currentId && m.id === currentId ? ' active' : '') + '">' + avatar(m, sizeClass || "tiny", "character") + '</span>'; }).join("");
+   }
++  function roomHeaderAvatars(members, current) {
++    members = members || [];
++    var primary = current || members[0] || null;
++    if (!primary) return '<div class="room-hero-avatars empty"></div>';
++    var tail = members.filter(function(m){ return m && m.id !== primary.id; });
++    return '<div class="room-hero-avatars" title="' + attr(memberNames(members)) + '">' +
++      '<span class="room-hero-primary">' + avatar(primary, "small", "character") + '</span>' +
++      '<span class="room-hero-tail">' + avatarStack(tail, "", "tiny") + '</span>' +
++      '</div>';
++  }
+ 
+   function renderHeader() {
+     var mode = currentMode();
+@@ -266,10 +276,9 @@
+       var members = boot.roomMembers || [];
+       var current = roomCurrentSpeaker();
+       return '<header class="chat-header room-header">' +
+-        '<div class="header-left"><div class="avatar-stack">' + avatarStack(members, current && current.id, "tiny") + '</div></div>' +
+-        '<div class="header-center"><div class="header-title">' + h(room ? roomTitle(room) : "选择一个角色") + '</div>' +
+-        '<div class="header-subtitle">' + h(room ? (memberNames(members) || "房间") : "导入或创建角色后开始聊天") + '</div></div>' +
+-        '<div class="header-right">' + (room ? '<span class="header-count">' + h(members.length) + ' 位成员</span>' : '') + '</div></header>';
++        '<div class="header-left">' + roomHeaderAvatars(members, current) + '</div>' +
++        '<div class="header-center"><div class="header-title">' + h(room ? roomTitle(room) : "选择房间") + '</div></div>' +
++        '<div class="header-right"></div></header>';
+     }
+     var ch = boot.activeCharacter;
+     return '<header class="chat-header">' +
+@@ -443,23 +452,39 @@
+     var members = boot.roomMembers || [];
+     if (!members.length) return '<div class="empty slim">房间没有成员</div>';
+     return members.map(function(m){
+-      return '<div class="inspector-member ' + (m.id === currentId ? 'current' : '') + '">' + avatar(m, "small", "character") + '<div class="member-text"><strong>' + h(m.name) + '</strong><span>' + h(m.id === currentId ? '当前' : (m.id === nextId ? '下一位' : '成员')) + '</span></div>' +
++      var status = m.id === currentId ? '当前' : (m.id === nextId ? '下一位' : '成员');
++      return '<div class="inspector-member ' + (m.id === currentId ? 'current' : '') + '">' + avatar(m, "small", "character") + '<div class="member-text"><strong>' + h(m.name) + '</strong><span>' + h(status) + '</span></div>' +
+       '<div class="member-controls"><button data-set-current="' + attr(m.id) + '">设为当前</button><button data-set-next="' + attr(m.id) + '">设为下一位</button><button data-force-speaker="' + attr(m.id) + '">发言</button><button class="danger-lite" data-remove-member="' + attr(m.id) + '">×</button></div></div>';
+     }).join("");
+   }
++  function renderRoomStatusCards() {
++    var room = boot.activeRoom || {};
++    var currentId = room.currentSpeakerId || room.activeSpeakerId || "";
++    var nextId = room.nextSpeakerId || "";
++    var members = boot.roomMembers || [];
++    if (!members.length) return '';
++    return '<section class="room-status-list">' + members.map(function(m){
++      var isCurrent = m.id === currentId;
++      var status = isCurrent ? '正在发言' : (m.id === nextId ? '下一位' : '成员');
++      return '<div class="room-status-card' + (isCurrent ? ' current' : '') + '">' + avatar(m, "small", "character") + '<div><strong>' + h(m.name) + '</strong><span>' + h(status) + '</span></div></div>';
++    }).join("") + '</section>';
++  }
+   function renderRoomInspector() {
+     var room = boot.activeRoom;
+     if (!room) return '<aside class="right-inspector"><div data-dock-content="room"><section class="inspector-section"><h3>房间中控台</h3><div class="empty slim">选择一个房间</div></section></div></aside>';
+     var current = roomCurrentSpeaker();
+     var next = roomNextSpeaker();
+     var mode = room.mode || "free";
++    var memberCount = (boot.roomMembers || []).length;
+     var addOptions = (boot.characters || []).filter(function(ch){ return !(room.memberIds || []).includes(ch.id); }).map(function(ch){ return '<option value="' + attr(ch.id) + '">' + h(ch.name) + '</option>'; }).join("");
+     return '<aside class="right-inspector"><div data-dock-content="room">' +
+-      '<section class="inspector-section room-control"><div class="room-control-title"><strong>' + h(roomTitle(room)) + '</strong><span>' + h((boot.roomMembers || []).length) + ' 人</span><button class="room-x" data-delete-room="' + attr(room.id) + '">×</button></div>' +
++      '<section class="inspector-section room-rename-section"><div class="section-head"><span>房间名称</span><span>' + h(memberCount) + ' 人</span></div><form class="room-rename-form" data-rename-room><input type="hidden" name="roomId" value="' + attr(room.id) + '"><input name="name" value="' + attr(roomTitle(room)) + '" maxlength="60" placeholder="输入房间名"><button class="button primary">保存</button></form></section>' +
++      renderRoomStatusCards() +
++      '<section class="inspector-section room-control"><div class="room-control-title"><strong>' + h(roomTitle(room)) + '</strong><span>' + h(memberCount) + ' 人</span><button class="room-x" data-delete-room="' + attr(room.id) + '" title="删除房间">×</button></div>' +
+       '<div class="mode-row"><span>发言模式</span><div class="segmented" data-room-mode-buttons><button class="' + (mode === 'free' ? 'active' : '') + '" data-set-room-mode="free">自由</button><button class="' + (mode === 'round_robin' ? 'active' : '') + '" data-set-room-mode="round_robin">轮流</button><button class="' + (mode === 'called' ? 'active' : '') + '" data-set-room-mode="called">点名</button></div></div>' +
+       '<div class="speaker-lines"><div>当前：<b>' + h(current && current.name || '未指定') + '</b></div><div>下一位：<b>' + h(next && next.name || '未指定') + '</b></div></div>' +
+       '<button class="button block" data-room-continue>让当前发言</button></section>' +
+-      '<section class="inspector-section"><div class="section-head"><span>成员 (' + h((boot.roomMembers || []).length) + ')</span></div><div class="member-list">' + renderMembers() + '</div></section>' +
++      '<section class="inspector-section"><div class="section-head"><span>成员 (' + h(memberCount) + ')</span></div><div class="member-list">' + renderMembers() + '</div></section>' +
+       '<form class="inspector-section add-member" data-add-member><input type="hidden" name="roomId" value="' + attr(room.id) + '"><select name="characterId">' + (addOptions || '<option value="">没有可添加角色</option>') + '</select><button class="button">添加</button></form></div></aside>';
+   }
+   function renderRightInspector() {
+@@ -790,6 +815,10 @@
+       var f = app.querySelector("[data-create-room]");
+       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var form = e.currentTarget; var fd = new FormData(form); var ids = Array.from(form.querySelectorAll('input[name="member"]:checked')).map(function(x){ return x.value; }); fd.set("memberIds", ids.join(",")); run(async function(){ mergeActionState(await pageAction("create-room", fd)); ui.modal = null; ui.tab = "rooms"; await reload(); }); });
+     })();
++    ;(function(){
++      var f = app.querySelector("[data-rename-room]");
++      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("rename-room", fd)); render(); }); });
++    })();
+     app.querySelectorAll("[data-delete-room]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.stopPropagation(); confirmAction("删除房间", "删除该房间？", function(){ run(async function(){ mergeActionState(await pageAction("delete-room", { roomId: btn.dataset.deleteRoom })); await reload(); }); }); }); });
+     app.querySelectorAll("[data-set-current]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setCurrent })); render(); }); }); });
+     app.querySelectorAll("[data-set-next]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-next-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setNext })); render(); }); }); });
+diff --git a/assets/v2-style.css b/assets/v2-style.css
+index 4a14ebf..ea72952 100644
+--- a/assets/v2-style.css
++++ b/assets/v2-style.css
+@@ -144,6 +144,16 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
+ .header-title { font-size: 16px; font-weight: 840; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .header-subtitle { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: none; }
+ .header-count { color: var(--accent-strong); font-size: 12px; }
++.room-header .header-left { min-width: 96px; }
++.room-header .header-center { justify-self: center; max-width: min(42vw, 520px); }
++.room-hero-avatars { min-width: 0; display: flex; align-items: center; gap: 6px; }
++.room-hero-avatars.empty { width: 58px; height: 1px; }
++.room-hero-primary { display: inline-flex; line-height: 0; position: relative; z-index: 2; }
++.room-hero-primary .avatar { box-shadow: 0 0 0 2px rgba(87,214,194,.75), 0 0 16px rgba(87,214,194,.22); }
++.room-hero-tail { display: inline-flex; align-items: center; min-width: 0; overflow: hidden; max-width: 116px; padding-left: 4px; }
++.room-hero-tail .avatar-stack { padding-left: 0; }
++.room-hero-tail .avatar-stack-item { margin-left: -7px; }
++.room-hero-tail .avatar-stack-item:first-child { margin-left: 0; }
+ .avatar-stack { display: flex; align-items: center; padding-left: 6px; }
+ .avatar-stack-item { margin-left: -8px; line-height: 0; }
+ .avatar-stack-item:first-child { margin-left: 0; }
+@@ -231,7 +241,19 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
+ .rule-desc { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ .rule-delete { border: 0; background: transparent; color: var(--muted); }
+ 
+-.room-control-title { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px; margin-bottom: 12px; }
++.room-rename-section .section-head { margin-bottom: 8px; }
++.room-rename-section .section-head span:last-child { color: var(--accent-strong); font-size: 12px; font-weight: 700; }
++.room-rename-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
++.room-rename-form input { min-width: 0; }
++.room-status-list { display: grid; gap: 8px; margin-bottom: 12px; }
++.room-status-card { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; border: 1px solid var(--line-soft); border-radius: 9px; padding: 10px 12px; background: rgba(255,255,255,.025); }
++.room-status-card.current { border-color: #57d6c2; box-shadow: 0 0 0 1px rgba(87,214,194,.30) inset; background: rgba(87,214,194,.055); }
++.room-status-card strong { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.room-status-card span { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
++.room-status-card.current span { color: #66e4c7; }
++.room-control-title { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; margin-bottom: 12px; }
++.room-control-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.room-control-title span { color: var(--accent-strong); font-size: 12px; }
+ .mode-row { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
+ .segmented { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; }
+ .segmented button { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); padding: 7px 8px; color: var(--muted); }
+@@ -239,9 +261,10 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
+ .speaker-lines { display: grid; gap: 8px; color: var(--muted); margin: 12px 0; }
+ .speaker-lines b { color: var(--text); }
+ .member-list { display: grid; gap: 8px; }
+-.inspector-member { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: rgba(255,255,255,.025); }
++.inspector-member { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: rgba(255,255,255,.025); }
+ .inspector-member.current { border-color: #57d6c2; box-shadow: 0 0 0 1px rgba(87,214,194,.28) inset; }
+-.member-text { display: grid; gap: 2px; }
++.member-text { display: grid; gap: 2px; min-width: 0; }
++.member-text strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ .member-text span { color: var(--muted); font-size: 12px; }
+ .member-controls { display: grid; gap: 4px; }
+ .member-controls button { min-width: 58px; padding: 3px 6px; font-size: 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel-2); color: var(--muted); }
+diff --git a/routes/actions/room-actions.js b/routes/actions/room-actions.js
+index 7037e5b..66dd60f 100644
+--- a/routes/actions/room-actions.js
++++ b/routes/actions/room-actions.js
+@@ -19,6 +19,7 @@ export const actions = new Set([
+   "create-room",
+   "select-room",
+   "delete-room",
++  "rename-room",
+   "send-room-message",
+   "generate-room-reply",
+   "regenerate-room-reply",
+@@ -160,6 +161,41 @@ export async function handleRoomAction(action, body, ctx = {}) {
+     return { type: "ok", text: "房间已删除。" };
+   }
+ 
++  // ── rename-room ──
++  if (action === "rename-room") {
++    const roomId = field(body, "roomId");
++    if (!roomId) throw new Error("参数不完整：roomId。");
++
++    const name = String(field(body, "name") || field(body, "title") || "").trim();
++    if (!name) throw new Error("房间名称不能为空。");
++
++    const room = await getRoom(roomId, ctx);
++    if (!room) throw new Error("房间不存在。");
++
++    const updated = await writeRoom({
++      ...room,
++      name
++    }, ctx);
++
++    const isAjax = field(body, "ajax") === "1";
++    if (isAjax) {
++      const [state, settings, members] = await Promise.all([
++        readState(ctx),
++        readSettings(ctx),
++        getRoomMembers(updated, ctx)
++      ]);
++      return {
++        type: "ajax-ok",
++        data: {
++          room: updated,
++          activeRoomId: updated.id,
++          renderContext: renderContextForRoom(updated, members, settings, state)
++        }
++      };
++    }
++    return { type: "ok", text: `房间已重命名为"${updated.name}"。` };
++  }
++
+   // ── send-room-message ──
+   if (action === "send-room-message") {
+     const content = field(body, "message");
+diff --git a/tests/room-actions.test.mjs b/tests/room-actions.test.mjs
+index bec0962..f2c20d9 100644
+--- a/tests/room-actions.test.mjs
++++ b/tests/room-actions.test.mjs
+@@ -16,6 +16,23 @@ async function setupRoom(ctx) {
+   return { charA, charB, charC, room: result.data.room };
+ }
+ 
++// ── rename-room ──
++
++async function testRenameRoomUpdatesName() {
++  const ctx = await createTestCtx();
++  await ensureStore(ctx);
++  const { room } = await setupRoom(ctx);
++
++  const result = await handleAction({ action: "rename-room", roomId: room.id, name: "黑猫酒馆", ajax: "1" }, ctx);
++  assert.equal(result.type, "ajax-ok");
++  assert.equal(result.data.room.name, "黑猫酒馆");
++
++  const updated = await getRoom(room.id, ctx);
++  assert.equal(updated.name, "黑猫酒馆");
++  assert.equal(updated.summary.name, "黑猫酒馆");
++  console.log("  rename-room updates room name: ok");
++}
++
+ // ── update-room-mode ──
+ 
+ async function testUpdateRoomModeFreeClearsNextSpeaker() {
+@@ -900,6 +917,7 @@ async function testDeleteInactiveRoomPreservesActiveSession() {
+ // ── Run tests ──
+ 
+ const tests = [
++  testRenameRoomUpdatesName,
+   testUpdateRoomModeFreeClearsNextSpeaker,
+   testUpdateRoomModeCalledClearsNextSpeaker,
+   testUpdateRoomModeRoundRobinComputesNext,

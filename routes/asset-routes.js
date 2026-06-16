@@ -1,0 +1,54 @@
+// Asset serving routes: avatars, backgrounds
+
+const { readSettings, paths } = await import("../lib/store.js");
+const { getCharacter } = await import("../lib/characters.js");
+const { readFile } = await import("node:fs/promises");
+const { basename, join } = await import("node:path");
+const { readAvatarDataUri, imageContentType } = await import("./page-data.js");
+
+export default function registerAssetRoutes(app, ctx = {}) {
+
+  app.get("/avatar/user", async (c) => {
+    const settings = await readSettings(ctx);
+    if (!settings.userAvatarPath) return c.body(null, 404);
+    const p = join(paths(ctx).assets, settings.userAvatarPath);
+    try {
+      const buf = await readFile(p);
+      return new Response(buf, { status: 200, headers: { "Content-Type": imageContentType(p), "Cache-Control": "no-store" } });
+    } catch { return c.body(null, 404); }
+  });
+
+  app.get("/avatar/:charId", async (c) => {
+    const charId = c.req.param("charId");
+    const char = await getCharacter(charId, ctx);
+    if (!char?.avatarPath) return c.body(null, 404);
+    const p = join(paths(ctx).assets, "characters", charId, basename(char.avatarPath));
+    try {
+      const buf = await readFile(p);
+      return new Response(new Uint8Array(buf), { status: 200, headers: { "Content-Type": imageContentType(p), "Cache-Control": "no-store" } });
+    } catch (e) { return c.json({ error: e?.message, path: p, charId, avatarPath: char.avatarPath }, 404); }
+  });
+
+  app.get("/background/:charId", async (c) => {
+    const charId = c.req.param("charId");
+    const char = await getCharacter(charId, ctx);
+    if (!char?.backgroundPath) return c.body(null, 404);
+    const p = join(paths(ctx).assets, "characters", charId, basename(char.backgroundPath));
+    try {
+      const buf = await readFile(p);
+      return new Response(new Uint8Array(buf), { status: 200, headers: { "Content-Type": imageContentType(p), "Cache-Control": "no-store" } });
+    } catch (e) { return c.body(null, 404); }
+  });
+
+  app.get("/debug/avatar/:charId", async (c) => {
+    const charId = c.req.param("charId");
+    const char = await getCharacter(charId, ctx);
+    const assets = paths(ctx).assets;
+    const p = join(assets, "characters", charId, basename(char?.avatarPath || "x"));
+    let exists = false;
+    let size = 0;
+    try { const s = await readFile(p); exists = true; size = s.length; } catch {}
+    return c.json({ assets, charId, avatarPath: char?.avatarPath, resolvedPath: p, exists, size });
+  });
+
+}

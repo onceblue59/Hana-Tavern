@@ -1,0 +1,58 @@
+diff --git a/assets/v2-app.js b/assets/v2-app.js
+index c0e48d5..c1dfb4b 100644
+--- a/assets/v2-app.js
++++ b/assets/v2-app.js
+@@ -607,13 +607,43 @@
+     var pending = { id: "pending-room-" + Date.now(), role: "assistant", speakerId: (current && current.id) || (boot.activeRoom && boot.activeRoom.currentSpeakerId) || "", speakerName: current && current.name || "角色", content: "", displayContent: "", status: "pending" };
+     appendLocalMessage(pending, "room"); render();
+     var accumulated = "";
+-    await readSse(extra.regenerate ? "regenerate-room-reply-stream" : "generate-room-reply-stream", Object.assign({ forceContinue: force ? "1" : "" }, extra), function(event, data){
++    await readSse("generate-room-reply-stream", Object.assign({ forceContinue: force ? "1" : "" }, extra), function(event, data){
+       if (event === "delta") { accumulated += data.text || ""; var row = app.querySelector('[data-msg-id="' + pending.id + '"] .message-content'); if (row) row.innerHTML = renderContent(accumulated); scrollDown(true); }
+       else if (event === "final") { removePending(pending.id, "room"); appendLocalMessage(data.message, "room"); render(); scrollDown(true); }
+       else if (event === "error") { removePending(pending.id, "room"); appendLocalMessage({ id: pending.id + "-error", role: "assistant", speakerId: pending.speakerId, speakerName: pending.speakerName, content: data.error || "Stream failed.", error: true }, "room"); render(); }
+     });
+     try { await reload(); } catch (_) {}
+   }
++  async function streamRoomRegenerate(messageId) {
++    var room = boot.activeRoom || {};
++    var messages = room.messages || [];
++    var idx = messages.findIndex(function(m){ return m && m.id === messageId; });
++    if (idx < 0) { await streamRoom(false, { regenerate: true, messageId: messageId }); return; }
++    var original = messages[idx] || {};
++    messages[idx] = Object.assign({}, original, { content: "", displayContent: "", status: "pending", error: false });
++    render();
++    var accumulated = "";
++    await readSse("regenerate-room-reply-stream", { messageId: messageId }, function(event, data){
++      if (event === "delta") {
++        accumulated += data.text || "";
++        var row = app.querySelector('[data-msg-id="' + messageId + '"] .message-content');
++        if (row) row.innerHTML = renderContent(accumulated);
++      } else if (event === "final") {
++        var current = (boot.activeRoom && boot.activeRoom.messages) || [];
++        var finalIdx = current.findIndex(function(m){ return m && m.id === messageId; });
++        if (finalIdx >= 0) current[finalIdx] = data.message;
++        else appendLocalMessage(data.message, "room");
++        if (data.renderContext) boot.renderContext = data.renderContext;
++        render();
++      } else if (event === "error") {
++        var currentErr = (boot.activeRoom && boot.activeRoom.messages) || [];
++        var errIdx = currentErr.findIndex(function(m){ return m && m.id === messageId; });
++        if (errIdx >= 0) currentErr[errIdx] = Object.assign({}, original, { content: data.error || "Stream failed.", displayContent: data.error || "Stream failed.", error: true, status: "done" });
++        render();
++      }
++    });
++    try { await reload(); } catch (_) {}
++  }
+   async function readSse(action, data, onEvent) {
+     var fd = new FormData();
+     Object.keys(data || {}).forEach(function(key){ if (data[key] != null && data[key] !== "") fd.set(key, data[key]); });
+@@ -719,7 +749,7 @@
+ 
+     app.querySelectorAll("[data-delete-msg]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("delete-message", { chatId: btn.dataset.chatId || (boot.activeChat && boot.activeChat.id), messageId: btn.dataset.deleteMsg })); await reload(); }); }); });
+     app.querySelectorAll("[data-regenerate-msg]").forEach(function(btn){ btn.addEventListener("click", function(){ runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamSingleRegenerate(btn.dataset.regenerateMsg); else { mergeActionState(await pageAction("regenerate-last", { messageId: btn.dataset.regenerateMsg })); await reload(); } }); }); });
+-    app.querySelectorAll("[data-room-regenerate]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ await streamRoom(false, { regenerate: true, messageId: btn.dataset.roomRegenerate }); }); }); });
++    app.querySelectorAll("[data-room-regenerate]").forEach(function(btn){ btn.addEventListener("click", function(){ runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamRoomRegenerate(btn.dataset.roomRegenerate); else { mergeActionState(await pageAction("regenerate-room-reply", { messageId: btn.dataset.roomRegenerate })); await reload(); } }); }); });
+     app.querySelectorAll("[data-switch-version]").forEach(function(btn){ btn.addEventListener("click", function(){ if (btn.disabled || Number(btn.dataset.versionIdx) < 0) return; run(async function(){ mergeActionState(await pageAction("switch-version", { chatId: boot.activeChat && boot.activeChat.id, messageId: btn.dataset.switchVersion, versionIdx: btn.dataset.versionIdx })); await reload(); }); }); });
+     app.querySelectorAll("[data-edit-msg]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.editingMessageId = btn.dataset.editMsg; render(); }); });
+     var cancelEdit = app.querySelector("[data-cancel-edit]");

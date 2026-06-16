@@ -1,0 +1,244 @@
+// V2 Alpha smoke tests: App Shell route, POST /page data action, no live /api dependency.
+
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Hono } from "hono";
+
+import registerPageRoutes from "../routes/page-routes.js";
+import registerAllRoutes from "../routes/page-entry.js";
+import registerWidgetRoutes from "../routes/widget-routes.js";
+import registerAssetRoutes from "../routes/asset-routes.js";
+import { ensureStore, resetPaths, writeState, readState, paths, writeJson } from "../lib/store.js";
+import { createCharacter } from "../lib/characters.js";
+import { createChat } from "../lib/chats.js";
+import { createRoom } from "../lib/rooms.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const pluginDir = path.resolve(__dirname, "..");
+
+async function createCtx() {
+  resetPaths();
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "hana-tavern-v2-test-"));
+  return { dataDir, pluginDir, log: { info(){}, warn(){}, error(){} } };
+}
+
+async function createApp(ctx) {
+  const app = new Hono();
+  registerPageRoutes(app, ctx);
+  registerWidgetRoutes(app, ctx);
+  registerAssetRoutes(app, ctx);
+  return app;
+}
+
+async function text(res) {
+  return await res.text();
+}
+
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const app = await createApp(ctx);
+  const res = await app.request("http://localhost/page");
+  assert.equal(res.status, 200);
+  const html = await text(res);
+  assert.ok(html.includes('postMessage({source:"hana-plugin",type:"ready"}'), "page sends early ready message");
+  assert.ok(html.includes("window.__HANA_TAVERN_V2__"), "page injects boot payload");
+  assert.ok(html.includes("V2 Alpha App Shell"), "page is V2 shell");
+  console.log("  GET /page V2 shell: ok");
+}
+
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "Alpha", prompt: "test" }, ctx);
+  const chat = await createChat(character, ctx);
+  await writeState({ activeCharacterId: character.id, activeChatId: chat.id, activeMode: "single" }, ctx);
+  const app = await createApp(ctx);
+  const fd = new FormData();
+  fd.set("action", "v2-state");
+  fd.set("ajax", "1");
+  const res = await app.request("http://localhost/page", { method: "POST", body: fd });
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.data.activeCharacter.name, "Alpha");
+  assert.equal(json.data.activeChat.id, chat.id);
+  assert.equal(json.data.app.architecture, "v2-app-shell");
+  console.log("  POST /page action=v2-state: ok");
+}
+
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const a = await createCharacter({ name: "A", prompt: "A" }, ctx);
+  const b = await createCharacter({ name: "B", prompt: "B" }, ctx);
+  const room = await createRoom({ title: "Room Alpha", memberIds: [a.id, b.id] }, ctx);
+  await writeState({ activeMode: "group", activeRoomId: room.id, currentSession: { type: "room", id: room.id } }, ctx);
+  const app = await createApp(ctx);
+  const fd = new FormData();
+  fd.set("action", "v2-state");
+  fd.set("ajax", "1");
+  const res = await app.request("http://localhost/page", { method: "POST", body: fd });
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.data.session.type, "room");
+  assert.equal(json.data.activeRoom.name, "Room Alpha");
+  assert.equal(json.data.roomMembers.length, 2);
+  console.log("  Room-First boot payload: ok");
+}
+
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const app = await createApp(ctx);
+  const res = await app.request("http://localhost/widget");
+  assert.equal(res.status, 200);
+  const html = await text(res);
+  assert.ok(html.includes("window.__HANA_TAVERN_WIDGET__=true"), "widget boots compact app");
+  assert.ok(html.includes('postMessage({source:"hana-plugin",type:"ready"}'), "widget sends early ready message");
+  console.log("  GET /widget V2 shell: ok");
+}
+
+
+
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const app = new Hono();
+  await registerAllRoutes(app, ctx);
+  const res = await app.request("http://localhost/api/characters");
+  assert.equal(res.status, 404, "V2 runtime must not register legacy /api/* routes");
+  console.log("  V2 runtime /api boundary: ok");
+}
+
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "Session Alpha", prompt: "test" }, ctx);
+  const app = await createApp(ctx);
+  const fd = new FormData();
+  fd.set("action", "select-character");
+  fd.set("ajax", "1");
+  fd.set("characterId", character.id);
+  const res = await app.request("http://localhost/page", { method: "POST", body: fd });
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  const state = await readState(ctx);
+  assert.deepEqual(state.currentSession, { type: "single", id: character.id });
+  assert.equal(state.activeMode, "single");
+  assert.equal(state.activeRoomId, null);
+  assert.equal(Boolean(state.activeChatId), true);
+  console.log("  Single-session state sync: ok");
+}
+
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const a = await createCharacter({ name: "Legacy A", prompt: "A" }, ctx);
+  const b = await createCharacter({ name: "Legacy B", prompt: "B" }, ctx);
+  const chat = {
+    id: "legacy-group-chat",
+    mode: "group",
+    title: "旧房间 / 2026-06-15",
+    memberIds: [a.id, b.id],
+    messages: [
+      { id: "m1", role: "assistant", speakerId: a.id, speakerName: a.name, content: "旧消息", createdAt: new Date().toISOString() }
+    ],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  await writeJson(path.join(paths(ctx).chats, `${chat.id}.json`), chat);
+  const app = await createApp(ctx);
+  const fd = new FormData();
+  fd.set("action", "v2-state");
+  fd.set("ajax", "1");
+  const res = await app.request("http://localhost/page", { method: "POST", body: fd });
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  const migrated = json.data.rooms.find((room) => room.id === "legacy-legacy-group-chat");
+  assert.ok(migrated, "legacy group chat should be surfaced as a V2 room");
+  assert.equal(migrated.name, "旧房间");
+  console.log("  Legacy group chat migration: ok");
+}
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+  assert.ok(!js.includes('"/api/'), "client JS must not reference /api/* string literals");
+  assert.ok(!js.includes("'/api/"), "client JS must not reference /api/* string literals");
+  assert.ok(js.includes("POST /page") || js.includes("POST /widget") || js.includes("postPath"), "client uses page/widget transport");
+  console.log("  Client transport boundary: ok");
+}
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+  const editStart = js.indexOf('var f = app.querySelector("[data-edit-message-form]")');
+  const editEnd = js.indexOf('var f = app.querySelector("[data-save-settings]")');
+  const editBlock = js.slice(editStart, editEnd);
+  assert.ok(editStart >= 0 && editEnd > editStart, "edit-message submit handler is present");
+  assert.match(
+    editBlock,
+    /e\.preventDefault\(\);\s*var fd = new FormData\(e\.currentTarget\);\s*run\(async function\(\)\{/s,
+    "edit-message captures FormData before run() disables form controls"
+  );
+  assert.doesNotMatch(
+    editBlock,
+    /run\(async function\(\)\{\s*var fd = new FormData\(e\.currentTarget\)/s,
+    "edit-message must not build FormData after setBusy(true)"
+  );
+  assert.ok(
+    js.includes('<button type="button" class="msg-action-btn" data-edit-msg='),
+    "message edit action button is not a submit button"
+  );
+  assert.ok(
+    js.includes('<button type="button" class="msg-action-btn msg-action-btn-del"'),
+    "message delete action button is not a submit button"
+  );
+  console.log("  Message edit/delete client binding guard: ok");
+}
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+
+  // currentMessageTarget() must exist
+  assert.ok(js.includes("function currentMessageTarget()"), "currentMessageTarget() exists");
+  assert.ok(js.includes("return { type: \"room\", roomId:"), "currentMessageTarget returns room target");
+  assert.ok(js.includes("return { type: \"single\", chatId:"), "currentMessageTarget returns single target");
+
+  // renderMessages must call renderMessage with currentMessageTarget()
+  const renderMsgsStart = js.indexOf("function renderMessages()");
+  const renderMsgsEnd = js.indexOf("function roomCurrentSpeaker()");
+  const renderMsgsBlock = js.slice(renderMsgsStart, renderMsgsEnd);
+  assert.ok(
+    /renderMessage\(m,\s*currentMessageTarget\(\)\)/.test(renderMsgsBlock) ||
+    /renderMessage\(m,\s*target\)/.test(renderMsgsBlock),
+    "renderMessages passes currentMessageTarget() to renderMessage"
+  );
+
+  // renderMessage body must not read boot.activeChat.id or boot.activeRoom.id directly
+  const renderMsgStart = js.indexOf("function renderMessage(message, target");
+  const renderMsgEnd = js.indexOf("function messagesForCurrent()");
+  const renderMsgBlock = js.slice(renderMsgStart, renderMsgEnd);
+  assert.ok(
+    !renderMsgBlock.includes("boot.activeChat && boot.activeChat.id"),
+    "renderMessage does not read chatId from boot"
+  );
+  assert.ok(
+    !renderMsgBlock.includes("boot.activeRoom && boot.activeRoom.id"),
+    "renderMessage does not read roomId from boot"
+  );
+
+  console.log("  renderMessage explicit target: ok");
+}
+
+{
+  const entry = await fs.readFile(path.join(pluginDir, "routes", "page-entry.js"), "utf8");
+  assert.ok(!entry.includes("legacy-api"), "V2 runtime must not import legacy-api");
+  assert.ok(!entry.includes("./api"), "V2 runtime must not import legacy api entry");
+  console.log("  V2 runtime legacy-api import boundary: ok");
+}
+
+console.log("V2 Alpha smoke tests passed.");

@@ -1,0 +1,329 @@
+diff -ruN '--exclude=.git' '--exclude=node_modules' /mnt/data/hana-regression-base/assets/v2-app.js /mnt/data/hana-regression-work/assets/v2-app.js
+--- a/assets/v2-app.js	2026-06-15 11:43:19.533309018 +0000
++++ b/assets/v2-app.js	2026-06-15 12:18:44.572938781 +0000
+@@ -344,8 +344,9 @@
+   }
+   function renderCharacterCards() {
+     var chars = boot.characters || [];
+-    var menu = ui.charMenu ? '<div class="plus-menu"><button data-new-character>新建角色</button><button data-open-modal="import-character">导入角色卡</button></div>' : '';
+-    return '<section class="inspector-section character-cards"><div class="section-head"><span>🎭 角色卡</span><div class="plus-wrap"><button class="plus-btn" data-toggle-character-menu>＋</button>' + menu + '</div></div>' +
++    var accept = '.json,.txt,.md,.png,.jpg,.jpeg,.webp,application/json,text/plain,text/markdown,image/png,image/jpeg,image/webp';
++    var menu = ui.charMenu ? '<div class="plus-menu"><button type="button" data-new-character>新建角色</button><button type="button" data-import-character-picker>导入角色卡</button></div>' : '';
++    return '<section class="inspector-section character-cards"><div class="section-head"><span>🎭 角色卡</span><div class="plus-wrap"><button class="plus-btn" data-toggle-character-menu>＋</button>' + menu + '<input class="file-hidden" type="file" data-character-import-input name="cardFile" accept="' + attr(accept) + '"></div></div>' +
+       '<div class="card-grid">' + (chars.length ? chars.map(function(ch){ return '<button class="character-tile" data-select-character="' + attr(ch.id) + '">' + avatar(ch, "large", "character") + '<span>' + h(ch.name) + '</span></button>'; }).join("") : '<div class="empty slim">暂无角色</div>') + '</div></section>';
+   }
+   function fold(label, body, open) {
+@@ -355,7 +356,7 @@
+     ch = ch || {};
+     var actionAttr = isNew ? 'data-create-character' : 'data-save-character';
+     var title = isNew ? '新建角色' : (ch.name || '角色');
+-    var hidden = isNew ? '' : '<input type="hidden" name="id" value="' + attr(ch.id) + '">';
++    var hidden = isNew ? '' : '<input type="hidden" name="id" value="' + attr(ch.id) + '"><input type="hidden" name="characterId" value="' + attr(ch.id) + '">';
+     return '<section class="inspector-section character-editor"><form ' + actionAttr + '>' +
+       '<div class="editor-title-row">' + (isNew ? '<div class="avatar large initial">?</div>' : avatar(ch, "large", "character")) + '<strong>' + h(title) + '</strong></div>' +
+       '<label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="avatarFile" accept="image/*"></label>' + hidden +
+@@ -496,6 +497,24 @@
+     catch (error) { showError(error); }
+     finally { ui.busy = false; setBusy(false); }
+   }
++  async function runSoft(fn) {
++    try { ui.error = ""; await fn(); }
++    catch (error) { showError(error); }
++  }
++  function submitComposer(form) {
++    if (!form) return;
++    if (typeof form.requestSubmit === "function") form.requestSubmit();
++    else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
++  }
++  function bindEnterToSend(form) {
++    var textarea = form && form.querySelector('textarea[name="message"]');
++    if (!textarea) return;
++    textarea.addEventListener("keydown", function(e){
++      if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
++      e.preventDefault();
++      submitComposer(form);
++    });
++  }
+   function appendLocalMessage(message, mode) {
+     if (mode === "room") {
+       boot.activeRoom = boot.activeRoom || { messages: [] };
+@@ -536,6 +555,38 @@
+     });
+     try { await reload(); } catch (_) {}
+   }
++  async function streamSingleRegenerate(messageId) {
++    var chat = boot.activeChat || {};
++    var messages = chat.messages || [];
++    var idx = messages.findIndex(function(m){ return m && m.id === messageId; });
++    if (idx < 0) { await streamSingle(chat.id); return; }
++    var original = messages[idx] || {};
++    var working = Object.assign({}, original, { content: "", displayContent: "", status: "pending", error: false });
++    messages[idx] = working;
++    render();
++    var accumulated = "";
++    await readSse("regenerate-reply-stream", { chatId: chat.id, messageId: messageId }, function(event, data){
++      if (event === "delta") {
++        accumulated += data.text || "";
++        var row = app.querySelector('[data-msg-id="' + messageId + '"] .message-content');
++        if (row) row.innerHTML = renderContent(accumulated);
++        scrollDown(true);
++      } else if (event === "final") {
++        var current = (boot.activeChat && boot.activeChat.messages) || [];
++        var finalIdx = current.findIndex(function(m){ return m && m.id === messageId; });
++        if (finalIdx >= 0) current[finalIdx] = data.message;
++        else appendLocalMessage(data.message, "single");
++        render();
++        scrollDown(true);
++      } else if (event === "error") {
++        var currentErr = (boot.activeChat && boot.activeChat.messages) || [];
++        var errIdx = currentErr.findIndex(function(m){ return m && m.id === messageId; });
++        if (errIdx >= 0) currentErr[errIdx] = Object.assign({}, original, { content: data.error || "Stream failed.", displayContent: data.error || "Stream failed.", error: true, status: "done" });
++        render();
++      }
++    });
++    try { await reload(); } catch (_) {}
++  }
+   async function sendRoom(form) {
+     var text = (new FormData(form).get("message") || "").toString().trim();
+     if (!text || !boot.activeRoom) return;
+@@ -610,9 +661,9 @@
+     if (backdrop) backdrop.addEventListener("click", function(e){ if (e.target === backdrop) { ui.modal = null; render(); } });
+ 
+     var form = app.querySelector("[data-single-composer]");
+-    if (form) form.addEventListener("submit", function(e){ e.preventDefault(); sendSingle(form); });
++    if (form) { form.addEventListener("submit", function(e){ e.preventDefault(); sendSingle(form); }); bindEnterToSend(form); }
+     form = app.querySelector("[data-room-composer]");
+-    if (form) form.addEventListener("submit", function(e){ e.preventDefault(); sendRoom(form); });
++    if (form) { form.addEventListener("submit", function(e){ e.preventDefault(); sendRoom(form); }); bindEnterToSend(form); }
+     var cont = app.querySelector("[data-room-continue]");
+     if (cont) cont.addEventListener("click", function(){ run(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamRoom(true, {}); else await generateRoom(true, {}); }); });
+ 
+@@ -630,14 +681,30 @@
+     if (toggleCharMenu) toggleCharMenu.addEventListener("click", function(e){ e.stopPropagation(); ui.charMenu = !ui.charMenu; render(); });
+     var newChar = app.querySelector("[data-new-character]");
+     if (newChar) newChar.addEventListener("click", function(){ ui.inspector = "newCharacter"; ui.charMenu = false; render(); });
++    var importPicker = app.querySelector("[data-import-character-picker]");
++    var importInput = app.querySelector("[data-character-import-input]");
++    if (importPicker && importInput) {
++      importPicker.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.charMenu = false; importInput.click(); });
++      importInput.addEventListener("change", function(){
++        if (!importInput.files || !importInput.files[0]) return;
++        run(async function(){
++          var fd = new FormData();
++          fd.set("cardFile", importInput.files[0]);
++          mergeActionState(await pageAction("import-character", fd));
++          ui.tab = "single";
++          ui.inspector = "character";
++          await reload();
++        });
++      });
++    }
+ 
+     form = app.querySelector("[data-create-character]");
+     if (form) form.addEventListener("submit", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("create-character", new FormData(form))); ui.inspector = "character"; ui.tab = "single"; await reload(); }); });
+     form = app.querySelector("[data-import-character]");
+     if (form) form.addEventListener("submit", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("import-character", new FormData(form))); ui.modal = null; ui.tab = "single"; ui.inspector = "character"; await reload(); }); });
+     form = app.querySelector("[data-save-character]");
+-    if (form) form.addEventListener("submit", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("save-character", new FormData(form))); await reload(); }); });
+-    app.querySelectorAll("[data-delete-character]").forEach(function(btn){ btn.addEventListener("click", function(){ if (!confirm("删除该角色及其单聊？")) return; run(async function(){ mergeActionState(await pageAction("delete-character", { characterId: btn.dataset.deleteCharacter })); ui.inspector = "character"; await reload(); }); }); });
++    if (form) form.addEventListener("submit", function(e){ e.preventDefault(); run(async function(){ var fd = new FormData(form); if (!fd.get("id") && boot.activeCharacter && boot.activeCharacter.id) fd.set("id", boot.activeCharacter.id); mergeActionState(await pageAction("save-character", fd)); ui.inspector = "character"; await reload(); }); });
++    app.querySelectorAll("[data-delete-character]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); if (!confirm("删除该角色及其单聊？")) return; run(async function(){ mergeActionState(await pageAction("delete-character", { characterId: btn.dataset.deleteCharacter })); ui.inspector = "character"; await reload(); }); }); });
+ 
+     form = app.querySelector("[data-create-room]");
+     if (form) form.addEventListener("submit", function(e){ e.preventDefault(); run(async function(){ var fd = new FormData(form); var ids = Array.from(form.querySelectorAll('input[name="member"]:checked')).map(function(x){ return x.value; }); fd.set("memberIds", ids.join(",")); mergeActionState(await pageAction("create-room", fd)); ui.modal = null; ui.tab = "rooms"; await reload(); }); });
+@@ -651,7 +718,7 @@
+     app.querySelectorAll("[data-remove-member]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("remove-room-member", { roomId: boot.activeRoom && boot.activeRoom.id, characterId: btn.dataset.removeMember })); render(); }); }); });
+ 
+     app.querySelectorAll("[data-delete-msg]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("delete-message", { chatId: btn.dataset.chatId || (boot.activeChat && boot.activeChat.id), messageId: btn.dataset.deleteMsg })); await reload(); }); }); });
+-    app.querySelectorAll("[data-regenerate-msg]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("regenerate-last", {})); await reload(); }); }); });
++    app.querySelectorAll("[data-regenerate-msg]").forEach(function(btn){ btn.addEventListener("click", function(){ runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamSingleRegenerate(btn.dataset.regenerateMsg); else { mergeActionState(await pageAction("regenerate-last", { messageId: btn.dataset.regenerateMsg })); await reload(); } }); }); });
+     app.querySelectorAll("[data-room-regenerate]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ await streamRoom(false, { regenerate: true, messageId: btn.dataset.roomRegenerate }); }); }); });
+     app.querySelectorAll("[data-switch-version]").forEach(function(btn){ btn.addEventListener("click", function(){ if (btn.disabled || Number(btn.dataset.versionIdx) < 0) return; run(async function(){ mergeActionState(await pageAction("switch-version", { chatId: boot.activeChat && boot.activeChat.id, messageId: btn.dataset.switchVersion, versionIdx: btn.dataset.versionIdx })); await reload(); }); }); });
+     app.querySelectorAll("[data-edit-msg]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.editingMessageId = btn.dataset.editMsg; render(); }); });
+diff -ruN '--exclude=.git' '--exclude=node_modules' /mnt/data/hana-regression-base/routes/actions/character-actions.js /mnt/data/hana-regression-work/routes/actions/character-actions.js
+--- a/routes/actions/character-actions.js	2026-06-15 11:40:48.410084846 +0000
++++ b/routes/actions/character-actions.js	2026-06-15 12:19:23.839275651 +0000
+@@ -150,9 +150,9 @@
+   }
+ 
+   if (action === "save-character") {
+-    const id = field(body, "id");
++    const id = field(body, "id") || field(body, "characterId");
+     if (!id) {
+-      return handleCharacterAction("create-character", { ...body, action: "create-character" }, ctx);
++      throw new Error("缺少角色 ID，无法保存现有角色。请使用新建角色入口创建新角色。");
+     }
+     const character = await saveCharacterFromBody(id, body, ctx);
+     const state = await readState(ctx);
+@@ -219,17 +219,19 @@
+   }
+ 
+   if (action === "delete-character") {
+-    const characterId = field(body, "characterId");
++    const characterId = field(body, "characterId") || field(body, "id");
+     const character = await getCharacter(characterId, ctx);
+     if (!character) throw new Error("角色不存在。");
+     const state = await readState(ctx);
+     const chats = await listChatsForCharacter(characterId, ctx);
++    const deletedChatIds = new Set(chats.map((chat) => chat.id));
+     await Promise.all(chats.map((chat) => deleteChat(chat.id, ctx)));
+     const { deleteCharacter } = await import("../../lib/characters.js");
+     await deleteCharacter(characterId, ctx);
++    const shouldClear = state.activeCharacterId === characterId || deletedChatIds.has(state.activeChatId);
+     await writeState({
+       ...state,
+-      ...(state.activeCharacterId === characterId ? setSessionUpdate(null) : {})
++      ...(shouldClear ? setSessionUpdate(null) : {})
+     }, ctx);
+     const nextState = await readState(ctx);
+     const payload = await characterStatePayload(ctx, nextState.activeCharacterId);
+diff -ruN '--exclude=.git' '--exclude=node_modules' /mnt/data/hana-regression-base/routes/page-routes.js /mnt/data/hana-regression-work/routes/page-routes.js
+--- a/routes/page-routes.js	2026-06-15 10:25:00.000000000 +0000
++++ b/routes/page-routes.js	2026-06-15 12:18:53.138051825 +0000
+@@ -180,7 +180,7 @@
+ 
+   const action = field(body, "action");
+ 
+-  if (action === "generate-reply-stream") {
++  if (action === "generate-reply-stream" || action === "regenerate-reply-stream") {
+     return streamReplyResponse(body, ctx);
+   }
+ 
+diff -ruN '--exclude=.git' '--exclude=node_modules' /mnt/data/hana-regression-base/routes/stream-routes.js /mnt/data/hana-regression-work/routes/stream-routes.js
+--- a/routes/stream-routes.js	2026-06-14 07:06:04.000000000 +0000
++++ b/routes/stream-routes.js	2026-06-15 12:19:10.724721118 +0000
+@@ -1,20 +1,77 @@
+ // Streaming reply via SSE
+ 
+-import { ensureStore, readState, readSettings } from "../lib/store.js";
++import { ensureStore, readState, readSettings, writeState, setSessionUpdate } from "../lib/store.js";
+ import { getCharacter } from "../lib/characters.js";
+-import { getChat } from "../lib/chats.js";
++import { getChat, writeChat } from "../lib/chats.js";
+ import { getRoom, getRoomMembers } from "../lib/rooms.js";
+ import { field } from "./actions/utils.js";
+ import { enrichMessage } from "../lib/message-renderer.js";
+ import { createRenderContext } from "../lib/render-context.js";
+-import { streamAndAppendReply } from "../lib/reply-service.js?rules-panels-20260613b";
++import {
++  streamAndAppendReply,
++  streamModelAPI,
++  buildReplyMessagesUpTo
++} from "../lib/reply-service.js?rules-panels-20260613b";
++import { applyRegexRules } from "../lib/rules.js?rules-panels-20260613b";
+ import { selectTargetSpeaker } from "../lib/group-chat.js";
+ 
+ function sseEvent(event, data) {
+   return `event: ${event}\ndata: ${JSON.stringify(data ?? {})}\n\n`;
+ }
+ 
++function findAssistantTarget(messages = [], messageId = "") {
++  if (messageId) {
++    const index = messages.findIndex((msg) => msg?.id === messageId && msg.role === "assistant");
++    if (index >= 0) return { message: messages[index], index };
++  }
++  for (let index = messages.length - 1; index >= 0; index -= 1) {
++    if (messages[index]?.role === "assistant") return { message: messages[index], index };
++  }
++  return null;
++}
++
++async function streamRegenerateSingleReply({ chat, character, settings, ctx, messageId, onDelta }) {
++  const messages = [...(chat.messages || [])];
++  const target = findAssistantTarget(messages, messageId);
++  if (!target) {
++    const error = new Error("没有可重新生成的回复。");
++    error.status = 422;
++    throw error;
++  }
++
++  const lastMsg = { ...target.message };
++  if (!lastMsg.allVersions || !Array.isArray(lastMsg.allVersions)) {
++    lastMsg.allVersions = [...(lastMsg.versions || []), lastMsg.content].filter((item) => item != null);
++    lastMsg.currentVersion = Math.max(0, lastMsg.allVersions.length - 1);
++  }
++  delete lastMsg.error;
++
++  const apiMessages = buildReplyMessagesUpTo(character, chat, settings, target.index);
++  const rawReply = await streamModelAPI(apiMessages, settings, { onDelta });
++  const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
++
++  lastMsg.content = reply;
++  lastMsg.displayContent = undefined;
++  lastMsg.allVersions = [...lastMsg.allVersions, reply];
++  lastMsg.currentVersion = lastMsg.allVersions.length - 1;
++  lastMsg.updatedAt = new Date().toISOString();
++  messages[target.index] = lastMsg;
++
++  const updatedChat = { ...chat, messages };
++  await writeChat(updatedChat, ctx);
++
++  const state = await readState(ctx);
++  await writeState({
++    ...state,
++    ...setSessionUpdate({ type: "single", id: character.id }, { chatId: updatedChat.id })
++  }, ctx);
++
++  return { chat: updatedChat, lastMsg, reply };
++}
++
+ function streamReplyResponse(body, ctx = {}) {
++  const actionType = String(field(body, "action") || "");
++  const isRegenerate = actionType === "regenerate-reply-stream";
+   const encoder = new TextEncoder();
+   const stream = new ReadableStream({
+     async start(controller) {
+@@ -26,7 +83,7 @@
+         const chat = await getChat(chatId, ctx);
+         if (!chat) throw new Error("Chat not found.");
+         const settings = await readSettings(ctx);
+-        let character = await getCharacter(state.activeCharacterId, ctx);
++        let character = await getCharacter(chat.characterId || state.activeCharacterId, ctx);
+         let room = null;
+         let members = [];
+         if (chat.mode === "group") {
+@@ -44,6 +101,10 @@
+         } else if (!character) {
+           throw new Error("Character is not loaded.");
+         }
++        if (isRegenerate && chat.mode === "group") {
++          throw new Error("群聊重新生成请使用 regenerate-room-reply-stream。");
++        }
++
+         const renderExtra = room ? {
+           mode: "group",
+           room,
+@@ -57,15 +118,24 @@
+           renderContext: createRenderContext(character, settings, renderExtra)
+         });
+ 
+-        const result = await streamAndAppendReply({
+-          character,
+-          chat,
+-          settings,
+-          ctx,
+-          room,
+-          members,
+-          onDelta: (text) => send("delta", { text })
+-        });
++        const result = isRegenerate
++          ? await streamRegenerateSingleReply({
++              chat,
++              character,
++              settings,
++              ctx,
++              messageId: field(body, "messageId"),
++              onDelta: (text) => send("delta", { text })
++            })
++          : await streamAndAppendReply({
++              character,
++              chat,
++              settings,
++              ctx,
++              room,
++              members,
++              onDelta: (text) => send("delta", { text })
++            });
+ 
+         const lastMsg = result.lastMsg || result.chat.messages[result.chat.messages.length - 1];
+         const data = {

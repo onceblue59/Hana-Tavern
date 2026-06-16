@@ -1,0 +1,855 @@
+// routes/actions/room-actions.js — Room actions via POST /page
+// All room operations go through page actions.
+
+import { field } from "./utils.js";
+import { ensureStore, readSettings, readState, writeState, setSessionUpdate } from "../../lib/store.js";
+import { getCharacter } from "../../lib/characters.js";
+import { getChat } from "../../lib/chats.js";
+import {
+  createRoom, getRoom, getRoomMembers, deleteRoom, writeRoom,
+  appendRoomMessage, replaceRoomMessage, findLastAssistantMessage
+} from "../../lib/rooms.js";
+import { createRenderContext } from "../../lib/render-context.js";
+import { buildDialogueRulesPrompt, applyRegexRules } from "../../lib/rules.js";
+import { formatGroupHistory } from "../../lib/group-chat.js";
+import { enrichMessage } from "../../lib/message-renderer.js";
+import { selectSpeakerForRoomReply } from "../../lib/group-chat.js";
+
+export const actions = new Set([
+  "create-room",
+  "select-room",
+  "delete-room",
+  "rename-room",
+  "send-room-message",
+  "generate-room-reply",
+  "regenerate-room-reply",
+  "update-room-mode",
+  "set-room-current-speaker",
+  "set-room-next-speaker",
+  "toggle-room-member-muted",
+  "add-room-member",
+  "remove-room-member"
+]);
+
+function parseMemberIds(body) {
+  const raw = field(body, "memberIds");
+  if (Array.isArray(raw)) return [...new Set(raw.map(String).filter(Boolean))];
+  const text = String(raw || "").trim();
+  if (!text) return [];
+  if (text.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) return [...new Set(parsed.map(String).filter(Boolean))];
+    } catch { /* fall through */ }
+  }
+  return [...new Set(text.split(/[,，\s]+/).filter(Boolean))];
+}
+
+function renderContextForRoom(room, members, settings = {}, state = {}, extra = {}) {
+  return createRenderContext({
+    session: { type: "room", id: room.id },
+    settings,
+    room,
+    members,
+    activeSpeakerId: extra.activeSpeakerId || state.nextSpeakerId || room.currentSpeakerId || room.activeSpeakerId || "",
+    nextSpeakerId: extra.nextSpeakerId || state.nextSpeakerId || room.nextSpeakerId || ""
+  });
+}
+
+function activeMemberIdsForRoom(room = {}, memberIdsOverride) {
+  const memberIds = Array.isArray(memberIdsOverride) ? memberIdsOverride : (room.memberIds || []);
+  const muted = new Set((room.mutedMemberIds || []).map(String));
+  const active = memberIds.map(String).filter((id) => !muted.has(id));
+  return active.length ? active : memberIds.map(String);
+}
+
+function nextActiveMemberId(room, currentId, memberIdsOverride) {
+  return getNextMemberId(activeMemberIdsForRoom(room, memberIdsOverride), currentId);
+}
+
+function cleanMutedMemberIds(room = {}, memberIdsOverride) {
+  const memberIds = new Set((memberIdsOverride || room.memberIds || []).map(String));
+  return [...new Set((room.mutedMemberIds || []).map(String).filter((id) => memberIds.has(id)))];
+}
+
+export async function handleRoomAction(action, body, ctx = {}) {
+  await ensureStore(ctx);
+
+  // ── create-room ──
+  if (action === "create-room") {
+    const memberIds = parseMemberIds(body);
+    if (memberIds.length < 2) throw new Error("开房间至少需要两个角色。");
+
+    const members = [];
+    for (const id of memberIds) {
+      const character = await getCharacter(id, ctx);
+      if (!character) throw new Error(`角色不存在：${id}`);
+      members.push(character);
+    }
+
+    const title = String(field(body, "title") || "").trim() || members.map((m) => m.name).join("、");
+    const room = await createRoom({ title, memberIds }, ctx);
+
+    const state = await readState(ctx);
+    const nextState = { ...state, ...setSessionUpdate({ type: "room", id: room.id }) };
+    await writeState(nextState, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room,
+          members: members.map((m) => ({ id: m.id, name: m.name, avatarPath: m.avatarPath, avatarUpdatedAt: m.avatarUpdatedAt, updatedAt: m.updatedAt })),
+          messages: [],
+          chatId: null,
+          activeRoomId: room.id,
+          activeChatId: null,
+          renderContext: renderContextForRoom(room, members, settings, nextState)
+        }
+      };
+    }
+    return { type: "ok", text: `房间"${room.name}"已创建。` };
+  }
+
+  // ── select-room ──
+  if (action === "select-room") {
+    const roomId = field(body, "roomId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const members = await getRoomMembers(room, ctx);
+
+    const state = await readState(ctx);
+    const nextState = { ...state, ...setSessionUpdate({ type: "room", id: room.id }) };
+    await writeState(nextState, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room,
+          members: members.map((m) => ({ id: m.id, name: m.name, avatarPath: m.avatarPath, avatarUpdatedAt: m.avatarUpdatedAt, updatedAt: m.updatedAt })),
+          messages: room.messages || [],
+          chatId: null,
+          activeRoomId: room.id,
+          activeChatId: null,
+          renderContext: renderContextForRoom(room, members, settings, nextState)
+        }
+      };
+    }
+    return { type: "ok", text: `已进入房间"${room.name}"。` };
+  }
+
+  // ── delete-room ──
+  if (action === "delete-room") {
+    const roomId = field(body, "roomId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+
+    const state = await readState(ctx);
+    const wasActive = state.activeRoomId === roomId;
+
+    await deleteRoom(roomId, ctx);
+
+    const nextState = { ...state };
+    if (wasActive) {
+      Object.assign(nextState, setSessionUpdate(null));
+    }
+    await writeState(nextState, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      return {
+        type: "ajax-ok",
+        data: {
+          deletedRoomId: roomId,
+          wasActive,
+          currentSession: nextState.currentSession,
+          activeCharacterId: nextState.activeCharacterId,
+          activeChatId: nextState.activeChatId
+        }
+      };
+    }
+    return { type: "ok", text: "房间已删除。" };
+  }
+
+  // ── rename-room ──
+  if (action === "rename-room") {
+    const roomId = field(body, "roomId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+
+    const name = String(field(body, "name") || field(body, "title") || "").trim();
+    if (!name) throw new Error("房间名称不能为空。");
+
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const updated = await writeRoom({
+      ...room,
+      name
+    }, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const [state, settings, members] = await Promise.all([
+        readState(ctx),
+        readSettings(ctx),
+        getRoomMembers(updated, ctx)
+      ]);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          activeRoomId: updated.id,
+          renderContext: renderContextForRoom(updated, members, settings, state)
+        }
+      };
+    }
+    return { type: "ok", text: `房间已重命名为"${updated.name}"。` };
+  }
+
+  // ── send-room-message ──
+  if (action === "send-room-message") {
+    const content = field(body, "message");
+    if (!content) throw new Error("消息不能为空。");
+
+    const state = await readState(ctx);
+    const room = await getRoom(state.activeRoomId, ctx);
+    if (!room) throw new Error("没有活跃的房间。");
+
+    // Validate currentSpeakerId
+    const currentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
+    if (!currentSpeakerId) {
+      throw new Error("未选择当前发言人，请先在右侧中控台设置。");
+    }
+    if (!room.memberIds?.includes(currentSpeakerId)) {
+      throw new Error("当前发言人不是房间成员。");
+    }
+
+    const settings = await readSettings(ctx);
+    const cleaned = applyRegexRules(settings.regexRules, content, "user");
+    const { room: updated, message } = await appendRoomMessage(room, "user", cleaned, ctx, {
+      speakerId: "__user",
+      speakerName: settings.userName || "你"
+    });
+
+    const members = await getRoomMembers(updated, ctx);
+    const nextState = { ...state, ...setSessionUpdate({ type: "room", id: room.id }) };
+    await writeState(nextState, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      return {
+        type: "ajax-ok",
+        data: {
+          chatId: null,
+          roomId: room.id,
+          message: enrichMessage(message, settings),
+          renderContext: renderContextForRoom(updated, members, settings, nextState, { activeSpeakerId: currentSpeakerId })
+        }
+      };
+    }
+    return { type: "pending-reply", text: room.id };
+  }
+
+  // ── generate-room-reply ──
+  if (action === "generate-room-reply") {
+    const state = await readState(ctx);
+    const room = await getRoom(state.activeRoomId, ctx);
+    if (!room) throw new Error("没有活跃的房间。");
+
+    // Validate currentSpeakerId for room reply generation
+    const currentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
+    if (!currentSpeakerId) {
+      throw new Error("未选择当前发言人，请先在右侧中控台设置。");
+    }
+    if (!room.memberIds?.includes(currentSpeakerId)) {
+      throw new Error("当前发言人不是房间成员。");
+    }
+
+    if (!room.messages?.length && !field(body, "forceContinue")) {
+      throw new Error("房间没有消息。点击 Continue 让第一位成员开场。");
+    }
+
+    const members = await getRoomMembers(room, ctx);
+
+    const targetSpeakerId = selectSpeakerForRoomReply({
+      room,
+      actionType: "generate",
+      explicitTargetSpeakerId: field(body, "targetSpeakerId") || currentSpeakerId
+    });
+
+    const character = members.find((m) => m.id === targetSpeakerId);
+    if (!character) throw new Error("指定发言的角色未找到。");
+
+    const settings = await readSettings(ctx);
+
+    // Build prompt
+    const promptMessages = buildRoomReplyMessages(room, character, members, settings);
+    const rawReply = await callModelAPI(promptMessages, settings);
+    const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
+
+    const { room: updated, message } = await appendRoomMessage(room, "assistant", reply, ctx, {
+      speakerId: character.id,
+      speakerName: character.name
+    });
+
+    // ── Round-robin speaker advancement ──
+    // 通过共享 helper 推进，流式/非流式保持一致。
+    const advancedRoom = await advanceRoundRobin(updated, ctx);
+
+    const nextState = {
+      ...state,
+      ...setSessionUpdate({ type: "room", id: room.id }),
+      nextSpeakerId: room.mode === "round_robin" ? (advancedRoom.nextSpeakerId ?? null) : null
+    };
+    await writeState(nextState, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      return {
+        type: "ajax-ok",
+        data: {
+          roomId: advancedRoom.id,
+          message: enrichMessage(message, settings),
+          renderContext: renderContextForRoom(advancedRoom, members, settings, nextState, {
+            activeSpeakerId: advancedRoom.currentSpeakerId || ""
+          })
+        }
+      };
+    }
+    return { type: "ok", text: "回复已生成。" };
+  }
+
+  // ── regenerate-room-reply ──
+  if (action === "regenerate-room-reply") {
+    const state = await readState(ctx);
+    const room = await getRoom(state.activeRoomId, ctx);
+    if (!room) throw new Error("没有活跃的房间。");
+
+    const messageId = field(body, "messageId");
+    const target = messageId
+      ? (() => {
+          const msgs = room.messages || [];
+          for (let i = msgs.length - 1; i >= 0; i--) {
+            if (msgs[i].id === messageId && msgs[i].role === "assistant") {
+              return { message: msgs[i], index: i };
+            }
+          }
+          return null;
+        })()
+      : findLastAssistantMessage(room);
+
+    if (!target) throw new Error("没有可重新生成的消息。");
+
+    const members = await getRoomMembers(room, ctx);
+    const character = members.find((m) => m.id === target.message.speakerId);
+    if (!character) throw new Error("原始发言人角色未找到。");
+
+    const settings = await readSettings(ctx);
+
+    // Build history up to (but not including) the target message
+    const historySlice = (room.messages || []).slice(0, target.index);
+    const promptMessages = buildRoomReplyMessagesFromHistory(historySlice, character, members, settings);
+
+    const rawReply = await callModelAPI(promptMessages, settings);
+    const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
+
+    const updated = await replaceRoomMessage(room, target.message.id, { content: reply }, ctx);
+
+    const nextState = {
+      ...state,
+      ...setSessionUpdate({ type: "room", id: room.id }),
+      nextSpeakerId: null
+    };
+    await writeState(nextState, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const lastMsg = updated.messages[target.index];
+      return {
+        type: "ajax-ok",
+        data: {
+          roomId: updated.id,
+          messageIndex: target.index,
+          message: enrichMessage(lastMsg, settings),
+          renderContext: renderContextForRoom(updated, members, settings, nextState, { activeSpeakerId: character.id })
+        }
+      };
+    }
+    return { type: "ok", text: "消息已重新生成。" };
+  }
+
+  // ── update-room-mode ──
+  if (action === "update-room-mode") {
+    const roomId = field(body, "roomId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    const mode = field(body, "mode");
+    if (!["free", "round_robin", "called"].includes(mode)) {
+      throw new Error("mode 必须是 free / round_robin / called 之一。");
+    }
+
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const memberIds = room.memberIds || [];
+    const queueIds = activeMemberIdsForRoom(room, memberIds);
+    const currentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
+
+    let newCurrentSpeakerId = currentSpeakerId;
+    let newNextSpeakerId = null;
+
+    if (mode === "free" || mode === "called") {
+      newNextSpeakerId = null;
+    } else if (mode === "round_robin") {
+      if (currentSpeakerId && queueIds.includes(currentSpeakerId)) {
+        newNextSpeakerId = getNextMemberId(queueIds, currentSpeakerId);
+      } else {
+        newCurrentSpeakerId = queueIds[0] || memberIds[0] || null;
+        newNextSpeakerId = newCurrentSpeakerId ? getNextMemberId(queueIds, newCurrentSpeakerId) : null;
+      }
+    }
+
+    const updated = await writeRoom({
+      ...room,
+      mode,
+      currentSpeakerId: newCurrentSpeakerId,
+      nextSpeakerId: newNextSpeakerId
+    }, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          renderContext: renderContextForRoom(updated, await getRoomMembers(updated, ctx), settings, await readState(ctx))
+        }
+      };
+    }
+    return { type: "ok", text: `房间模式已切换为 ${mode}。` };
+  }
+
+  // ── set-room-current-speaker ──
+  if (action === "set-room-current-speaker") {
+    const roomId = field(body, "roomId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    let speakerId = field(body, "speakerId");
+    if (!speakerId) throw new Error("参数不完整：speakerId。");
+    speakerId = String(speakerId);
+
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const memberIds = room.memberIds || [];
+    if (!memberIds.includes(speakerId)) throw new Error("speakerId 不属于房间成员。");
+
+    const mode = room.mode || "free";
+    const mutedMemberIds = cleanMutedMemberIds({ ...room, mutedMemberIds: (room.mutedMemberIds || []).filter((id) => String(id) !== speakerId) });
+    const queueIds = activeMemberIdsForRoom({ ...room, mutedMemberIds }, memberIds);
+    let newNextSpeakerId = room.nextSpeakerId || null;
+
+    if (mode === "free" || mode === "called") {
+      newNextSpeakerId = null;
+    } else if (mode === "round_robin") {
+      newNextSpeakerId = getNextMemberId(queueIds, speakerId);
+    }
+
+    const updated = await writeRoom({
+      ...room,
+      mutedMemberIds,
+      currentSpeakerId: speakerId,
+      nextSpeakerId: newNextSpeakerId
+    }, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          renderContext: renderContextForRoom(updated, await getRoomMembers(updated, ctx), settings, await readState(ctx))
+        }
+      };
+    }
+    return { type: "ok", text: "当前发言人已更新。" };
+  }
+
+  // ── set-room-next-speaker ──
+  if (action === "set-room-next-speaker") {
+    const roomId = field(body, "roomId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    let speakerId = field(body, "speakerId");
+
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const memberIds = room.memberIds || [];
+    if (speakerId) {
+      speakerId = String(speakerId);
+      if (!memberIds.includes(speakerId)) throw new Error("speakerId 不属于房间成员。");
+    } else {
+      speakerId = null;
+    }
+
+    const mutedMemberIds = speakerId
+      ? cleanMutedMemberIds({ ...room, mutedMemberIds: (room.mutedMemberIds || []).filter((id) => String(id) !== speakerId) })
+      : cleanMutedMemberIds(room);
+
+    const updated = await writeRoom({
+      ...room,
+      mutedMemberIds,
+      nextSpeakerId: speakerId
+    }, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          renderContext: renderContextForRoom(updated, await getRoomMembers(updated, ctx), settings, await readState(ctx))
+        }
+      };
+    }
+    return { type: "ok", text: speakerId ? "下一位发言人已设置。" : "下一位发言人已清空。" };
+  }
+
+  // ── toggle-room-member-muted ──
+  if (action === "toggle-room-member-muted") {
+    const roomId = field(body, "roomId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    const characterId = String(field(body, "characterId") || "");
+    if (!characterId) throw new Error("参数不完整：characterId。");
+
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const memberIds = room.memberIds || [];
+    if (!memberIds.includes(characterId)) throw new Error("characterId 不属于房间成员。");
+
+    const mutedSet = new Set(cleanMutedMemberIds(room));
+    if (mutedSet.has(characterId)) mutedSet.delete(characterId);
+    else mutedSet.add(characterId);
+
+    const mutedMemberIds = [...mutedSet].filter((id) => memberIds.includes(id));
+    const queueIds = activeMemberIdsForRoom({ ...room, mutedMemberIds }, memberIds);
+    const mode = room.mode || "free";
+    let newCurrentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
+    let newNextSpeakerId = mode === "round_robin" ? room.nextSpeakerId || null : null;
+
+    if (!newCurrentSpeakerId || !memberIds.includes(newCurrentSpeakerId) || !queueIds.includes(newCurrentSpeakerId)) {
+      newCurrentSpeakerId = queueIds[0] || memberIds[0] || null;
+    }
+    if (mode === "round_robin") {
+      newNextSpeakerId = newCurrentSpeakerId ? getNextMemberId(queueIds, newCurrentSpeakerId) : null;
+    } else if (newNextSpeakerId && !queueIds.includes(newNextSpeakerId)) {
+      newNextSpeakerId = null;
+    }
+
+    const updated = await writeRoom({
+      ...room,
+      mutedMemberIds,
+      currentSpeakerId: newCurrentSpeakerId,
+      nextSpeakerId: newNextSpeakerId
+    }, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          renderContext: renderContextForRoom(updated, await getRoomMembers(updated, ctx), settings, await readState(ctx))
+        }
+      };
+    }
+    return { type: "ok", text: mutedSet.has(characterId) ? "成员已闭麦。" : "成员已恢复发言。" };
+  }
+
+  // ── add-room-member ──
+  if (action === "add-room-member") {
+    const roomId = field(body, "roomId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    const characterId = field(body, "characterId");
+    if (!characterId) throw new Error("参数不完整：characterId。");
+
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const character = await getCharacter(characterId, ctx);
+    if (!character) throw new Error("角色不存在。");
+
+    const memberIds = [...(room.memberIds || [])];
+    const wasEmpty = memberIds.length === 0;
+
+    // 幂等：已在成员中则直接返回成功
+    if (!memberIds.includes(characterId)) {
+      memberIds.push(characterId);
+    }
+
+    let newCurrentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
+    let newNextSpeakerId = room.nextSpeakerId || null;
+    const mode = room.mode || "free";
+
+    if (wasEmpty) {
+      // 空房间添加第一个成员
+      newCurrentSpeakerId = characterId;
+      if (mode === "round_robin") {
+        newNextSpeakerId = nextActiveMemberId({ ...room, mutedMemberIds: cleanMutedMemberIds(room, memberIds) }, characterId, memberIds);
+      } else {
+        newNextSpeakerId = null;
+      }
+    } else {
+      // 非空房间：不改变 currentSpeakerId
+      // round_robin 下如果 nextSpeakerId 为空或非法，按 currentSpeakerId 重算
+      if (mode === "round_robin") {
+        if (!newNextSpeakerId || !memberIds.includes(newNextSpeakerId)) {
+          if (newCurrentSpeakerId && memberIds.includes(newCurrentSpeakerId)) {
+            newNextSpeakerId = nextActiveMemberId({ ...room, mutedMemberIds: cleanMutedMemberIds(room, memberIds) }, newCurrentSpeakerId, memberIds);
+          } else {
+            newNextSpeakerId = null;
+          }
+        }
+      } else {
+        newNextSpeakerId = null;
+      }
+    }
+
+    const updated = await writeRoom({
+      ...room,
+      memberIds,
+      mutedMemberIds: cleanMutedMemberIds(room, memberIds),
+      currentSpeakerId: newCurrentSpeakerId,
+      nextSpeakerId: newNextSpeakerId
+    }, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          renderContext: renderContextForRoom(updated, await getRoomMembers(updated, ctx), settings, await readState(ctx))
+        }
+      };
+    }
+    return { type: "ok", text: `已添加角色「${character.name}」。` };
+  }
+
+  // ── remove-room-member ──
+  if (action === "remove-room-member") {
+    const roomId = field(body, "roomId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    const characterId = field(body, "characterId");
+    if (!characterId) throw new Error("参数不完整：characterId。");
+
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const memberIds = [...(room.memberIds || [])];
+    const idx = memberIds.indexOf(characterId);
+
+    // 幂等：不在成员中则直接返回成功
+    if (idx < 0) {
+      const isAjax = field(body, "ajax") === "1";
+      if (isAjax) {
+        const settings = await readSettings(ctx);
+        return {
+          type: "ajax-ok",
+          data: {
+            room: room,
+            renderContext: renderContextForRoom(room, await getRoomMembers(room, ctx), settings, await readState(ctx))
+          }
+        };
+      }
+      return { type: "ok", text: "该成员不在房间中。" };
+    }
+
+    memberIds.splice(idx, 1);
+    const mutedMemberIds = cleanMutedMemberIds(room, memberIds);
+
+    const oldCurrent = room.currentSpeakerId || room.activeSpeakerId || "";
+    const oldNext = room.nextSpeakerId || null;
+    const wasCurrent = oldCurrent === characterId;
+    const wasNext = oldNext === characterId;
+    const mode = room.mode || "free";
+
+    let newCurrentSpeakerId = oldCurrent;
+    let newNextSpeakerId = null;
+
+    if (memberIds.length === 0) {
+      // 移除最后一个成员后房间自动删除
+      await deleteRoom(roomId, ctx);
+      const state = await readState(ctx);
+      const wasActive = state.activeRoomId === roomId;
+      const nextState = { ...state };
+      if (wasActive) Object.assign(nextState, setSessionUpdate(null));
+      await writeState(nextState, ctx);
+      const isAjax = field(body, "ajax") === "1";
+      return isAjax
+        ? { type: "ajax-ok", data: { deletedRoomId: roomId, autoDeleted: true, wasActive, currentSession: nextState.currentSession } }
+        : { type: "ok", text: "房间已自动删除（无成员）。" };
+    } else {
+      // 移除的是 currentSpeakerId
+      if (wasCurrent) {
+        // 优先用 oldNext（如果仍是成员），否则用第一个成员
+        if (oldNext && memberIds.includes(oldNext)) {
+          newCurrentSpeakerId = oldNext;
+        } else {
+          newCurrentSpeakerId = memberIds[0] || null;
+        }
+      }
+
+      if (mode === "round_robin") {
+        // round_robin 下始终重算 nextSpeakerId
+        if (newCurrentSpeakerId && memberIds.includes(newCurrentSpeakerId)) {
+          newNextSpeakerId = nextActiveMemberId({ ...room, mutedMemberIds }, newCurrentSpeakerId, memberIds);
+        } else {
+          newNextSpeakerId = null;
+        }
+      } else {
+        // free/called 下 nextSpeakerId = null
+        newNextSpeakerId = null;
+      }
+    }
+
+    const updated = await writeRoom({
+      ...room,
+      memberIds,
+      mutedMemberIds,
+      currentSpeakerId: newCurrentSpeakerId,
+      nextSpeakerId: newNextSpeakerId
+    }, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          renderContext: renderContextForRoom(updated, await getRoomMembers(updated, ctx), settings, await readState(ctx))
+        }
+      };
+    }
+    return { type: "ok", text: "成员已移除。" };
+  }
+
+  return null;
+}
+
+// ── Utility: getNextMemberId ──
+
+export function getNextMemberId(memberIds, currentId) {
+  if (!memberIds?.length || !currentId) return null;
+  const index = memberIds.indexOf(currentId);
+  if (index < 0) return null;
+  return memberIds[(index + 1) % memberIds.length] ?? null;
+}
+
+// ── Shared: round-robin speaker advancement ──
+// 流式/非流式共用：成功追加 AI 回复后推进发言轮次。
+// 仅 room.mode === "round_robin" 时生效，free/called 原样返回。
+
+export async function advanceRoundRobin(room, ctx = {}) {
+  if (room.mode !== "round_robin") return room;
+
+  const memberIds = room.memberIds || [];
+  const queueIds = activeMemberIdsForRoom(room, memberIds);
+  const oldCurrent = room.currentSpeakerId || "";
+  const oldNext = room.nextSpeakerId;
+
+  let newCurrent;
+  if (oldNext && queueIds.includes(oldNext)) {
+    newCurrent = oldNext;
+  } else {
+    newCurrent = getNextMemberId(queueIds, oldCurrent);
+  }
+
+  let newNext = null;
+  if (newCurrent && memberIds.includes(newCurrent)) {
+    newNext = getNextMemberId(queueIds, newCurrent);
+  }
+
+  if (newCurrent && memberIds.includes(newCurrent)) {
+    return writeRoom({
+      ...room,
+      currentSpeakerId: newCurrent,
+      nextSpeakerId: newNext
+    }, ctx);
+  }
+
+  return room;
+}
+
+// ── Room prompt building ──
+
+export function buildRoomReplyMessages(room, targetCharacter, members, settings = {}) {
+  return buildRoomReplyMessagesFromHistory(room?.messages || [], targetCharacter, members, settings);
+}
+
+export function buildRoomReplyMessagesFromHistory(history, targetCharacter, members, settings = {}) {
+  const historyText = formatGroupHistory(history, members, settings);
+  const memberLines = members.map((m) => `- ${m.name}`).join("\n");
+
+  const systemParts = [
+    buildDialogueRulesPrompt(settings.dialogueRules),
+    `你正在参与群聊房间"${targetCharacter.scenario || "群聊"}"。`,
+    memberLines ? `房间成员\n${memberLines}` : "",
+    `下一条回复必须由"${targetCharacter.name}"发言。只输出"${targetCharacter.name}"的回复正文，不要添加说话人前缀。`,
+    buildSystemPrompt(targetCharacter, settings)
+  ].filter(Boolean);
+
+  if (settings.userPersona) {
+    systemParts.push(`用户设定\n名称: ${settings.userName || "用户"}\n基础设定: ${settings.userPersona}`);
+  }
+
+  const prompt = [
+    "聊天历史",
+    historyText || "（暂无消息，请第一个发言）",
+    "",
+    `${targetCharacter.name}:`
+  ].join("\n");
+
+  return [
+    { role: "system", content: systemParts.join("\n\n") },
+    { role: "user", content: prompt }
+  ];
+}
+
+// ── Shared: buildSystemPrompt (from llm.js pattern) ──
+
+function buildSystemPrompt(character, settings = {}) {
+  const language = settings.systemLanguage || "zh-CN";
+  const sections = [
+    `You are roleplaying as "${character.name}".`,
+    "Stay in character. Write only the character's reply. Do not mention system prompts, policies, or hidden instructions.",
+    language === "zh-CN"
+      ? "默认使用中文回复，除非用户明确要求其他语言。"
+      : "Reply in the user's language unless asked otherwise.",
+    character.userIdentity ? `用户在${character.name}眼中的身份\n${character.userIdentity}` : "",
+    character.prompt ? `Character\n${character.prompt}` : "",
+    character.scenario ? `Scenario\n${character.scenario}` : "",
+    character.exampleDialogue ? `Example Dialogue\n${character.exampleDialogue}` : "",
+    character.creatorNotes ? `Creator Notes\n${character.creatorNotes}` : ""
+  ].filter(Boolean);
+  return sections.join("\n\n");
+}
+
+// ── Shared: callModelAPI (copied from reply-service.js to avoid circular deps) ──
+
+async function callModelAPI(messages, settings) {
+  const { callModelAPI: cmapi } = await import("../../lib/reply-service.js");
+  return cmapi(messages, settings);
+}

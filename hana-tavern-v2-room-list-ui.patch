@@ -1,0 +1,82 @@
+--- a/assets/v2-app.js
++++ b/assets/v2-app.js
+@@ -65,6 +65,17 @@
+   }
+   function roomTitle(room) { return (room && (room.name || room.title)) || "群聊房间"; }
+   function memberNames(members) { return (members || []).map(function(m){ return m.name; }).filter(Boolean).join("、"); }
++  function compactMemberTitle(members) {
++    members = members || [];
++    if (members.length > 2) return (members[0].name || "成员") + "、" + (members[1].name || "成员") + "等 " + members.length + " 人";
++    return memberNames(members);
++  }
++  function normalizeRoomName(value) {
++    return String(value || "")
++      .replace(/\s+/g, "")
++      .replace(/[，,、|/\\]+/g, "、")
++      .replace(/^、+|、+$/g, "");
++  }
+   function membersForRoom(room) {
+     room = room || {};
+     var embedded = Array.isArray(room.members) ? room.members : [];
+@@ -77,9 +88,16 @@
+     members = members || [];
+     var title = roomTitle(room);
+     var generated = memberNames(members);
+-    if (generated && title === generated) {
+-      if (members.length > 2) return (members[0].name || "成员") + "、" + (members[1].name || "成员") + "等 " + members.length + " 人";
+-      return generated;
++    if (generated) {
++      var normalizedTitle = normalizeRoomName(title);
++      var normalizedGenerated = normalizeRoomName(generated);
++      var looksGenerated = normalizedTitle === normalizedGenerated;
++      if (!looksGenerated && members.length > 2 && normalizedTitle.length >= 10) {
++        looksGenerated = members.slice(0, Math.min(3, members.length)).every(function(member) {
++          return member && member.name && normalizedTitle.indexOf(normalizeRoomName(member.name)) !== -1;
++        });
++      }
++      if (looksGenerated) return compactMemberTitle(members);
+     }
+     if (!title || title === "群聊房间") return members.length ? (members.length + " 人房间") : "群聊房间";
+     return title;
+@@ -333,11 +351,12 @@
+       var count = ((room.memberIds || []).length || members.length || 0);
+       var title = roomListTitle(room, members);
+       var fullNames = memberNames(members);
+-      var sub = [count ? count + ' 人' : '房间', modeLabel(room.mode || 'free')].concat(fullNames ? [fullNames] : []).join(' · ');
++      var sub = [count ? count + ' 人' : '房间', modeLabel(room.mode || 'free')].join(' · ');
++      var tip = [roomTitle(room), fullNames].filter(Boolean).join('｜');
+       return '<div class="room-list-card ' + (active ? 'active' : '') + '">' +
+-        '<button type="button" class="room-list-main" data-select-room="' + attr(room.id) + '" title="' + attr(roomTitle(room)) + '">' +
++        '<button type="button" class="room-list-main" data-select-room="' + attr(room.id) + '" title="' + attr(tip) + '">' +
+           '<span class="room-card-avatars"><span class="avatar-stack">' + avatarStack(members.slice(0, 4), roomSpeakerId(room), "tiny") + '</span></span>' +
+-          '<span class="room-card-body"><span class="room-title-row"><span class="room-name">' + h(title) + '</span><span class="mode-badge">' + h(modeLabel(room.mode || 'free')) + '</span></span><span class="room-sub">' + h(sub) + '</span></span>' +
++          '<span class="room-card-body"><span class="room-name">' + h(title) + '</span><span class="room-sub">' + h(sub) + '</span></span>' +
+         '</button>' +
+         '<button type="button" class="room-x" data-delete-room="' + attr(room.id) + '" title="删除房间">×</button>' +
+       '</div>';
+--- a/assets/v2-style.css
++++ b/assets/v2-style.css
+@@ -121,18 +121,18 @@
+ .avatar.initial { color: #0f1020; }
+ 
+ .room-list { gap: 8px; }
+-.room-list-card { display: grid; grid-template-columns: minmax(0, 1fr) 22px; align-items: start; gap: 6px; width: 100%; padding: 9px; border: 1px solid transparent; border-radius: 9px; background: rgba(255,255,255,.025); }
++.room-list-card { display: grid; grid-template-columns: minmax(0, 1fr) 22px; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid transparent; border-radius: 10px; background: rgba(255,255,255,.025); }
+ .room-list-card:hover { background: rgba(255,255,255,.045); }
+ .room-list-card.active { border-color: rgba(var(--accent-rgb), .72); background: rgba(var(--accent-rgb), .14); }
+-.room-list-main { min-width: 0; width: 100%; display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 9px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
++.room-list-main { appearance: none; -webkit-appearance: none; min-width: 0; width: 100%; min-height: 44px; display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 9px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; overflow: hidden; }
+ .room-card-avatars { min-width: 0; width: 48px; overflow: hidden; display: flex; align-items: center; }
+ .room-card-avatars .avatar-stack { padding-left: 0; min-width: 0; max-width: 58px; }
+ .room-card-avatars .avatar-stack-item { margin-left: -7px; }
+ .room-card-avatars .avatar-stack-item:first-child { margin-left: 0; }
+-.room-card-body { min-width: 0; display: grid; gap: 3px; }
++.room-card-body { min-width: 0; overflow: hidden; display: grid; gap: 3px; }
+ .room-title-row { min-width: 0; display: flex; align-items: center; gap: 6px; }
+-.room-name { min-width: 0; display: block; font-weight: 780; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+-.room-sub { min-width: 0; display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.room-name { min-width: 0; max-width: 100%; display: block; font-weight: 780; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.25; }
++.room-sub { min-width: 0; max-width: 100%; display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.25; }
+ .room-x { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); line-height: 20px; }
+ .room-x:hover { background: rgba(255,255,255,.06); color: #ffb4b4; }
+ .mode-badge { flex: 0 0 auto; padding: 1px 7px; border-radius: 6px; background: rgba(255,255,255,.08); color: var(--accent-strong); font-size: 11px; font-weight: 650; }

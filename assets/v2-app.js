@@ -1,0 +1,1119 @@
+// Hana Tavern V2 Alpha UI-Lock client — no /api/* dependency. Live transport is POST /page or POST /widget.
+(function(){
+  "use strict";
+
+  var boot = window.__HANA_TAVERN_V2__ || {};
+  var isWidget = !!window.__HANA_TAVERN_WIDGET__;
+  var app = document.getElementById("app");
+  var ui = {
+    tab: boot.session && boot.session.type === "room" ? "rooms" : "single",
+    inspector: "character",
+    modal: null,
+    charMenu: false,
+    busy: false,
+    error: "",
+    editingMessageId: "",
+    settingsPanel: "general",
+    characterDetailOpen: false,
+    deleteCharacterConfirmId: "",
+    deleteRoomConfirmId: "",
+    roomManageOpen: false,
+    roomAddOpen: false,
+    roomRemoveMode: false,
+    singleDraft: "",
+    roomDraft: ""
+  };
+
+  function h(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+  function attr(value) { return h(value); }
+  function firstChar(value) {
+    var s = String(value || "?").trim();
+    return h(Array.from(s)[0] || "?");
+  }
+  function safeFileName(value, fallback) {
+    var name = String(value || fallback || "character").trim() || "character";
+    return name.replace(/[\\\/:*?"<>|]+/g, "-").replace(/\s+/g, "_").slice(0, 60) || "character";
+  }
+  function downloadJson(fileName, payload) {
+    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function routeUrl(path) {
+    var pathname = location.pathname || "/page";
+    var base = pathname.replace(/\/(page|widget)\/?$/, "");
+    if (base === pathname) base = pathname.replace(/\/[^/]*$/, "");
+    var url = new URL((base || "") + path, location.href);
+    var current = new URLSearchParams(location.search || "");
+    current.forEach(function(value, key) {
+      if (!url.searchParams.has(key)) url.searchParams.append(key, value);
+    });
+    return url.pathname + url.search + url.hash;
+  }
+  function postPath() { return isWidget ? "/widget" : "/page"; }
+
+  function readTextFile(file) {
+    return new Promise(function(resolve, reject){
+      var reader = new FileReader();
+      reader.onload = function(){ resolve(String(reader.result || "")); };
+      reader.onerror = function(){ reject(reader.error || new Error("文件读取失败。")); };
+      reader.readAsText(file);
+    });
+  }
+
+  function avatarUrl(entity, kind) {
+    entity = entity || {};
+    if (kind === "user") {
+      if (!entity.userAvatarPath) return "";
+      return routeUrl("/avatar/user?v=" + encodeURIComponent(entity.userAvatarUpdatedAt || entity.userAvatarPath || ""));
+    }
+    if (!entity.id || !entity.avatarPath) return "";
+    return routeUrl("/avatar/" + encodeURIComponent(entity.id) + "?v=" + encodeURIComponent(entity.avatarUpdatedAt || entity.updatedAt || entity.avatarPath || ""));
+  }
+  function avatar(entity, cls, kind) {
+    entity = entity || {};
+    var name = kind === "user" ? ((boot.settings && boot.settings.userName) || "你") : (entity.name || "?");
+    var src = avatarUrl(kind === "user" ? (boot.settings || {}) : entity, kind || "character");
+    var klass = "avatar" + (cls ? " " + cls : "");
+    if (src) return '<img class="' + klass + '" alt="" src="' + attr(src) + '">';
+    return '<div class="' + klass + ' initial">' + firstChar(name) + '</div>';
+  }
+  function byId(list, id) {
+    id = String(id || "");
+    return (list || []).find(function(item){ return String(item && item.id || "") === id; }) || null;
+  }
+  function roomTitle(room) { return (room && (room.name || room.title)) || "群聊房间"; }
+  function memberNames(members) { return (members || []).map(function(m){ return m.name; }).filter(Boolean).join("、"); }
+  function compactMemberTitle(members) {
+    members = members || [];
+    if (members.length > 2) return (members[0].name || "成员") + "、" + (members[1].name || "成员") + "等 " + members.length + " 人";
+    return memberNames(members);
+  }
+  function normalizeRoomName(value) {
+    return String(value || "")
+      .replace(/\s+/g, "")
+      .replace(/[，,、|\/\\]+/g, "、")
+      .replace(/^、+|、+$/g, "");
+  }
+  function roomMembersForRoom(room) {
+    var ids = (room && room.memberIds) || [];
+    return (boot.characters || []).filter(function(ch){ return ids.indexOf(ch.id) !== -1; });
+  }
+  function roomListTitle(room) {
+    var members = roomMembersForRoom(room);
+    var fullNames = members.map(function(m) { return m.name; }).filter(Boolean).join("、");
+    var title = room.name || room.title || "群聊房间";
+    if (fullNames && normalizeRoomName(title) === normalizeRoomName(fullNames)) {
+      return compactMemberTitle(members);
+    }
+    if (!title || title === "群聊房间") return members.length ? (members.length + " 人房间") : "群聊房间";
+    return title;
+  }
+  function modeLabel(value) {
+    return value === "round_robin" ? "轮流" : (value === "called" ? "点名" : "自由");
+  }
+  function currentMode() {
+    if (isWidget) return boot.session && boot.session.type === "room" ? "room" : "single";
+    if (ui.tab === "rooms") return "room";
+    if (ui.tab === "settings") return boot.session && boot.session.type === "room" ? "room" : "single";
+    return "single";
+  }
+  function activeSessionMode() {
+    return boot.session && boot.session.type === "room" ? "room" : "single";
+  }
+
+  function applyDensity() {
+    var configured = boot.settings && boot.settings.uiDensity || "auto";
+    var density = configured;
+    if (!["comfortable", "normal", "compact"].includes(density)) {
+      var w = window.innerWidth || document.documentElement.clientWidth || 0;
+      var height = window.innerHeight || document.documentElement.clientHeight || 0;
+      density = height <= 1100 || w <= 1700 ? "compact" : (w >= 2800 && height >= 1600 ? "comfortable" : "normal");
+    }
+    ["density-comfortable", "density-normal", "density-compact"].forEach(function(c){ document.documentElement.classList.remove(c); });
+    document.documentElement.classList.add("density-" + density);
+    document.documentElement.dataset.uiDensity = density;
+    var size = Number(boot.settings && boot.settings.chatFontSize) || 16;
+    var family = boot.settings && boot.settings.chatFontFamily === "serif"
+      ? 'Georgia, "Times New Roman", "Noto Serif SC", serif'
+      : 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    document.documentElement.style.setProperty("--chat-font-size", Math.max(14, Math.min(22, size)) + "px");
+    document.documentElement.style.setProperty("--chat-font-family", family);
+  }
+
+  function setBusy(value) {
+    ui.busy = !!value;
+    var nodes = app ? app.querySelectorAll("button, input, textarea, select") : [];
+    nodes.forEach(function(el){ if (!el.dataset || el.dataset.keepEnabled !== "1") el.disabled = ui.busy; });
+  }
+  function showError(error) { ui.error = error ? String(error.message || error) : ""; render(); }
+
+  async function pageAction(action, data) {
+    var fd = data instanceof FormData ? data : new FormData();
+    if (!(data instanceof FormData) && data) {
+      Object.keys(data).forEach(function(key){ if (data[key] != null) fd.set(key, data[key]); });
+    }
+    fd.set("action", action);
+    fd.set("ajax", "1");
+
+    var res = await fetch(routeUrl(postPath()), { method: "POST", body: fd });
+    var json;
+    try { json = await res.json(); } catch (_) { json = { ok: false, error: "响应不是 JSON。" }; }
+    if (!json.ok) throw new Error(json.error || ("HTTP " + res.status));
+    return json.data || {};
+  }
+  async function reload() {
+    var data = await pageAction("v2-state", {});
+    boot = data;
+    applyDensity();
+    render();
+    return boot;
+  }
+  function mergeActionState(data) {
+    if (data && data.state) boot = data.state;
+    else if (data && data.app) boot = data;
+    applyDensity();
+  }
+  function confirmAction(title, message, callback) {
+    ui._confirm = callback;
+    ui.modal = { type: "confirm", title: title, message: message };
+    render();
+  }
+
+  function renderContent(text) {
+    return h(text || "")
+      .replace(/\u200BRI\u200B/g, '<span class="dialogue-highlight">')
+      .replace(/\u200B\/RI\u200B/g, '</span>')
+      .replace(/\n/g, "<br>");
+  }
+  function messageText(message) { return String((message && (message.displayContent != null ? message.displayContent : message.content)) || ""); }
+  function messageVersions(message) {
+    var list = message.allVersions || [];
+    if (!list.length) list = [].concat(message.versions || []);
+    if (!list.length && message.content != null) list = [message.content];
+    return list;
+  }
+
+  function currentMessageTarget() {
+    if (currentMode() === "room") {
+      return { type: "room", roomId: (boot.activeRoom && boot.activeRoom.id) || "" };
+    }
+    return { type: "single", chatId: (boot.activeChat && boot.activeChat.id) || "" };
+  }
+  function renderMessage(message, target) {
+    var isUser = message.role === "user" || message.speakerId === "__user";
+    var isEditing = ui.editingMessageId === message.id;
+    target = target || {};
+    var mode = target.type === "room" ? "room" : "single";
+    var chatId = target.type === "single" ? (target.chatId || "") : "";
+    var roomId = target.type === "room" ? (target.roomId || "") : "";
+    var members = boot.roomMembers || [];
+    var speaker = isUser ? null : (byId(members, message.speakerId) || boot.activeCharacter || {});
+    var name = isUser ? ((boot.settings && boot.settings.userName) || message.speakerName || "你") : (message.speakerName || speaker.name || "角色");
+    var pending = String(message.id || "").indexOf("pending-") === 0 || message.status === "pending" || message.status === "streaming";
+    var hasText = messageText(message).trim().length > 0;
+    var versions = messageVersions(message);
+    var currentVersion = message.currentVersion == null ? Math.max(0, versions.length - 1) : Number(message.currentVersion);
+    var totalVersions = versions.length;
+    var hasVersions = !pending && !isEditing && !isUser && totalVersions > 1;
+    var footerLeft = hasVersions ? '<div class="version-tabs">' +
+      '<button class="version-nav-btn" data-switch-version="' + attr(message.id) + '" data-version-idx="' + attr(currentVersion > 0 ? currentVersion - 1 : -1) + '"' + (currentVersion > 0 ? '' : ' disabled') + '>&lt;</button>' +
+      '<span class="version-indicator">' + h(currentVersion + 1) + '/' + h(totalVersions) + '</span>' +
+      '<button class="version-nav-btn" data-switch-version="' + attr(message.id) + '" data-version-idx="' + attr(currentVersion < totalVersions - 1 ? currentVersion + 1 : -1) + '"' + (currentVersion < totalVersions - 1 ? '' : ' disabled') + '>&gt;</button>' +
+      '</div>' : '';
+    var footerRight = "";
+    if (!pending && !isEditing) {
+      if (!isUser) {
+        if (mode === "room") footerRight += '<button type="button" class="msg-action-btn" data-room-regenerate="' + attr(message.id) + '" title="重新生成">↻</button>';
+        else footerRight += '<button type="button" class="msg-action-btn" data-regenerate-msg="' + attr(message.id) + '" title="重新生成">↻</button>';
+      }
+      footerRight += '<button type="button" class="msg-action-btn" data-edit-msg="' + attr(message.id) + '" title="编辑">✎</button>';
+      footerRight += '<button type="button" class="msg-action-btn msg-action-btn-del" data-delete-msg="' + attr(message.id) + '" data-chat-id="' + attr(chatId) + '" data-room-id="' + attr(roomId) + '" title="删除">×</button>';
+    }
+    var content = pending && !hasText ? '<span class="spinner" aria-label="生成中"></span>' : renderContent(messageText(message));
+    var editForm = isEditing ? '<form class="edit-form" data-edit-message-form>' +
+      '<input type="hidden" name="messageId" value="' + attr(message.id) + '">' +
+      '<input type="hidden" name="chatId" value="' + attr(chatId) + '">' +
+      '<input type="hidden" name="roomId" value="' + attr(roomId) + '">' +
+      '<textarea name="content">' + h(messageText(message)) + '</textarea>' +
+      '<div class="edit-actions"><button class="button primary">保存</button><button type="button" class="button" data-cancel-edit>取消</button></div></form>' : '';
+    var rowClass = "message-row" + (isUser ? " user" : " assistant") + (pending ? " pending" : "") + (isEditing ? " editing" : "");
+    return '<div class="' + rowClass + '" data-msg-id="' + attr(message.id || "") + '">' +
+      (isUser ? '' : avatar(speaker, "", "character")) +
+      '<div class="message-wrapper"><article class="message' + (isUser ? ' user' : ' assistant') + (message.error ? ' error' : '') + '">' +
+      (!isUser && mode === "room" ? '<div class="message-speaker">' + h(name) + '</div>' : '') +
+      (isEditing ? editForm : '<div class="message-content">' + content + '</div>') + '</article>' +
+      '<div class="message-footer"><div class="message-footer-left">' + footerLeft + '</div><div class="message-footer-right">' + footerRight + '</div></div>' +
+      '</div>' +
+      (isUser ? avatar(boot.settings || {}, "", "user") : '') +
+      '</div>';
+  }
+  function messagesForCurrent() {
+    if (currentMode() === "room") return (boot.activeRoom && boot.activeRoom.messages) || [];
+    return (boot.activeChat && boot.activeChat.messages) || [];
+  }
+  function renderMessages() {
+    var target = currentMessageTarget();
+    var mode = target.type === "room" ? "room" : "single";
+    var messages = messagesForCurrent();
+    if (!messages.length) {
+      var text = mode === "room"
+        ? (boot.activeRoom ? "房间还没有消息。" : "选择一个房间后，这里会显示房间对话。")
+        : (boot.activeCharacter ? "这里会显示你和角色的对话。" : "这里会显示你和角色的对话。");
+      return '<div class="empty large">' + h(text) + '</div>';
+    }
+    return messages.map(function(m) { return renderMessage(m, target); }).join("");
+  }
+
+  function roomCurrentSpeaker() {
+    var room = boot.activeRoom || {};
+    return byId(boot.roomMembers || [], room.currentSpeakerId || room.activeSpeakerId || "") || null;
+  }
+  function roomNextSpeaker() {
+    var room = boot.activeRoom || {};
+    return byId(boot.roomMembers || [], room.nextSpeakerId || "") || null;
+  }
+  function avatarStack(members, currentId, sizeClass) {
+    members = members || [];
+    return members.map(function(m){ return '<span class="avatar-stack-item' + (currentId && m.id === currentId ? ' active' : '') + '">' + avatar(m, sizeClass || "tiny", "character") + '</span>'; }).join("");
+  }
+  function roomHeaderAvatars(members, current) {
+    members = members || [];
+    var primary = current || members[0] || null;
+    if (!primary) return '<div class="room-hero-avatars empty"></div>';
+    var tail = members.filter(function(m){ return m && m.id !== primary.id; });
+    return '<div class="room-hero-avatars" title="' + attr(memberNames(members)) + '">' +
+      '<span class="room-hero-tail">' + avatarStack(tail, "", "tiny") + '</span>' +
+      '<span class="room-hero-primary">' + avatar(primary, "small", "character") + '</span>' +
+      '</div>';
+  }
+
+  function renderHeader() {
+    var mode = currentMode();
+    if (mode === "room") {
+      var room = boot.activeRoom;
+      var members = boot.roomMembers || [];
+      var current = roomCurrentSpeaker();
+      return '<header class="chat-header room-header">' +
+        '<div class="header-left">' + roomHeaderAvatars(members, current) + '</div>' +
+        '<div class="header-center"><div class="header-title">' + h(room ? roomTitle(room) : "选择房间") + '</div></div>' +
+        '<div class="header-right"></div></header>';
+    }
+    var ch = boot.activeCharacter;
+    return '<header class="chat-header">' +
+      '<div class="header-left">' + (ch ? avatar(ch, "small", "character") : '') + '</div>' +
+      '<div class="header-center"><div class="header-title">' + h(ch ? ch.name : "选择一个角色") + '</div>' +
+      '<div class="header-subtitle">' + h(ch ? ((boot.activeChat && boot.activeChat.title) || "") : "导入或创建角色后开始聊天") + '</div></div>' +
+      '<div class="header-right">' + (ch ? '<button class="small-btn" data-new-chat>新聊天</button>' : '') + '</div></header>';
+  }
+
+  function renderComposer() {
+    var mode = currentMode();
+    if (mode === "room") {
+      var room = boot.activeRoom;
+      var current = roomCurrentSpeaker();
+      var disabled = !room ? ' disabled' : '';
+      return '<form class="composer room-composer" data-room-composer>' +
+        '<textarea name="message" data-keep-enabled="1" placeholder="' + h(room ? "输入消息" : "请选择房间") + '"' + disabled + '>' + h(ui.roomDraft || "") + '</textarea>' +
+        '<button class="send-btn"' + disabled + ' title="发送">➤</button></form>';
+    }
+    var disabledSingle = !boot.activeCharacter ? ' disabled' : '';
+    return '<form class="composer" data-single-composer>' +
+      '<textarea name="message" data-keep-enabled="1" placeholder="' + h(boot.activeCharacter ? "输入消息" : "请选择角色") + '"' + disabledSingle + '>' + h(ui.singleDraft || "") + '</textarea>' +
+      '<button class="send-btn"' + disabledSingle + ' title="发送">➤</button></form>';
+  }
+  function renderCenter() {
+    return '<main class="center-chat ' + (currentMode() === "room" ? "room-chat" : "single-chat") + '">' + renderHeader() + '<section class="messages" id="messages">' + renderMessages() + '</section>' + renderComposer() + '</main>';
+  }
+
+  function renderBrand() {
+    return '<div class="brand-card"><div class="brand-title">Hana Tavern 🍷</div><div class="brand-sub">嘘，ta们正在里面等你。</div></div>';
+  }
+  function renderNavRail() {
+    return '<nav class="nav-rail" aria-label="Hana Tavern 导航">' +
+      '<button class="nav-btn ' + (ui.tab === 'settings' ? 'active' : '') + '" data-tab="settings"><span class="nav-icon">⚙️</span><span class="nav-label">设置</span></button>' +
+      '<button class="nav-btn ' + (ui.tab === 'single' ? 'active' : '') + '" data-tab="single"><span class="nav-icon">💬</span><span class="nav-label">单聊</span></button>' +
+      '<button class="nav-btn ' + (ui.tab === 'rooms' ? 'active' : '') + '" data-tab="rooms"><span class="nav-icon">🏠</span><span class="nav-label">房间</span></button>' +
+      '<button class="nav-btn" type="button" title="世界书 Alpha 暂未迁移"><span class="nav-icon">📖</span><span class="nav-label">世界书</span></button>' +
+      '</nav>';
+  }
+
+  function renderCharacterList() {
+    var chars = boot.characters || [];
+    if (!chars.length) return '<div class="empty slim">暂无角色</div>';
+    return '<div class="item-list character-list">' + chars.map(function(ch){
+      var active = boot.activeCharacter && boot.activeCharacter.id === ch.id && activeSessionMode() !== "room";
+      return '<button class="list-item ' + (active ? 'active' : '') + '" data-select-character="' + attr(ch.id) + '">' +
+        avatar(ch, "small", "character") + '<span class="list-text"><span class="list-title">' + h(ch.name) + '</span><span class="list-sub">' + h(ch.greeting || ch.prompt || "角色卡") + '</span></span></button>';
+    }).join("") + '</div>';
+  }
+  function renderSingleLeft() {
+    return '<div class="dock-content single-dock">' + renderBrand() + renderCharacterList() + '</div>';
+  }
+
+  function renderRoomList() {
+    var rooms = boot.rooms || [];
+    if (!rooms.length) return '<div class="empty slim">暂无房间</div>';
+    return '<div class="item-list room-list">' + rooms.map(function(room){
+      var active = boot.activeRoom && boot.activeRoom.id === room.id;
+      var members = roomMembersForRoom(room);
+      var title = roomListTitle(room);
+      var fullNames = memberNames(members);
+      var sub = [(room.memberIds || []).length + ' 人', modeLabel(room.mode || 'free')].join(' · ');
+      var tip = [roomTitle(room), fullNames].filter(Boolean).join(' ｜ ');
+      return '<div class="room-list-card' + (active ? ' active' : '') + '">' +
+        '<button class="room-list-main" data-select-room="' + attr(room.id) + '" title="' + attr(tip) + '">' +
+          '<span class="room-card-avatars"><span class="avatar-stack">' + avatarStack(members, '', 'tiny') + '</span></span>' +
+          '<span class="room-card-body"><span class="room-name">' + h(title) + '</span><span class="room-sub">' + h(sub) + '</span></span>' +
+        '</button>' +
+        '<button type="button" class="room-x" data-delete-room="' + attr(room.id) + '" title="删除房间">×</button>' +
+      '</div>';
+    }).join("") + '</div>';
+  }
+  function renderRoomsLeft() { return '<div class="dock-content room-dock">' + renderBrand() + renderRoomList() + '</div>'; }
+
+  function ruleSummary(rule) {
+    return h((rule && (rule.content || rule.search || rule.description || rule.replace)) || "").slice(0, 34);
+  }
+  function renderToggle(enabled, attrName, id) {
+    return '<button class="toggle ' + (enabled !== false ? 'on' : '') + '" data-' + attrName + '="' + attr(id) + '" title="启用/停用"><span></span></button>';
+  }
+  function renderSettingsGroup(id, title, body) {
+    var open = ui.settingsPanel === id;
+    return '<section class="settings-group' + (open ? ' open' : '') + '" data-settings-group="' + attr(id) + '">' +
+      '<button type="button" class="settings-summary" data-settings-toggle="' + attr(id) + '" aria-expanded="' + (open ? 'true' : 'false') + '"><span>' + h(title) + '</span></button>' +
+      '<div class="settings-group-body"><div class="settings-group-inner">' + body + '</div></div></section>';
+  }
+  function renderDialogueRules() {
+    var rules = (boot.settings && boot.settings.dialogueRules) || [];
+    var items = rules.length ? rules.map(function(rule){
+      return '<div class="rule-card">' + renderToggle(rule.enabled, 'toggle-dialogue-rule', rule.id) + '<button class="rule-main" data-edit-dialogue-rule="' + attr(rule.id) + '"><span class="rule-name">' + h(rule.name) + '</span><span class="rule-desc">' + ruleSummary(rule) + '</span></button><button class="rule-delete" data-delete-dialogue-rule="' + attr(rule.id) + '">×</button></div>';
+    }).join("") : '<div class="empty slim">暂无对话规则</div>';
+    return renderSettingsGroup("dialogue", "对话规则", '<div class="rules-list">' + items + '</div><button type="button" class="button block" data-open-dialogue-rule="new">＋ 自定义规则</button><button type="button" class="button block" data-open-dialogue-import>📥 导入规则</button><input type="file" hidden accept=".json,.txt,.md,application/json,text/plain,text/markdown" data-dialogue-import-input>');
+  }
+  function renderRegexRules() {
+    var rules = (boot.settings && boot.settings.regexRules) || [];
+    var items = rules.length ? rules.map(function(rule){
+      return '<div class="rule-card">' + renderToggle(rule.enabled, 'toggle-regex-rule', rule.id) + '<button class="rule-main" data-edit-regex-rule="' + attr(rule.id) + '"><span class="rule-name">' + h(rule.name) + '</span><span class="rule-desc">' + ruleSummary(rule) + '</span></button><button class="rule-delete" data-delete-regex-rule="' + attr(rule.id) + '">×</button></div>';
+    }).join("") : '<div class="empty slim">暂无正则规则</div>';
+    return renderSettingsGroup("regex", "正则处理", '<div class="rules-list">' + items + '</div><button type="button" class="button block" data-open-regex-rule="new">＋ 自定义正则</button><button type="button" class="button block" data-open-regex-import>📥 导入正则</button><input type="file" hidden accept=".json,.txt,.md,application/json,text/plain,text/markdown" data-regex-import-input>');
+  }
+  function renderStreamSwitch(settings) {
+    var on = !settings || settings.streamEnabled !== false;
+    return '<div class="stream-toggle-row">' +
+      '<button type="button" class="stream-lamp' + (on ? ' on' : ' off') + '" data-toggle-stream="' + (on ? '0' : '1') + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="点击' + (on ? '关闭' : '开启') + '流式输出"><span></span></button>' +
+      '<span class="stream-state">' + (on ? '开' : '关') + '</span><span class="stream-label">流式输出</span>' +
+      '</div>';
+  }
+  function renderSettingsLeft() {
+    var s = boot.settings || {};
+    var general = '<form class="settings-form" data-save-settings>' +
+      '<label>模式预设<select name="modePreset"><option value="balanced"' + (s.modePreset !== 'strict' && s.modePreset !== 'creative' ? ' selected' : '') + '>⚖️ 平衡模式</option><option value="creative"' + (s.modePreset === 'creative' ? ' selected' : '') + '>🎨 创作模式</option><option value="strict"' + (s.modePreset === 'strict' ? ' selected' : '') + '>🧊 严格模式</option></select></label>' +
+      '<label>🌡️ 温度<input name="temperature" type="number" step="0.01" value="' + attr(s.temperature || 0.85) + '"></label>' +
+      '<div class="two-col"><label>🎯 Top P<input name="topP" type="number" step="0.01" value="' + attr(s.topP || 0.9) + '"></label><label>🚫 频率惩罚<input name="frequencyPenalty" type="number" step="0.01" value="' + attr(s.frequencyPenalty || 0.2) + '"></label></div>' +
+      '<div class="two-col"><label>⌁ 单次最大字数<input name="maxTokens" type="number" value="' + attr(s.maxTokens || 900) + '"></label><label>🧠 记忆长度<input name="memoryLength" type="number" value="' + attr(s.memoryLength || 4096) + '"></label></div>' +
+      '<div class="two-col"><label>字号<input name="chatFontSize" type="number" value="' + attr(s.chatFontSize || 16) + '"></label><label>字体<select name="chatFontFamily"><option value="sans"' + (s.chatFontFamily !== 'serif' ? ' selected' : '') + '>衬线体</option><option value="serif"' + (s.chatFontFamily === 'serif' ? ' selected' : '') + '>宋体/衬线</option></select></label></div>' +
+      renderStreamSwitch(s) +
+      '<label>显示密度<select name="uiDensity"><option value="auto"' + (s.uiDensity === 'auto' || !s.uiDensity ? ' selected' : '') + '>自动</option><option value="compact"' + (s.uiDensity === 'compact' ? ' selected' : '') + '>紧凑</option><option value="normal"' + (s.uiDensity === 'normal' ? ' selected' : '') + '>标准</option><option value="comfortable"' + (s.uiDensity === 'comfortable' ? ' selected' : '') + '>舒适</option></select></label>' +
+      '<button class="button primary block">保存常规设置</button></form>';
+    return '<div class="dock-content settings-dock">' + renderBrand() +
+      '<button class="button block model-btn" data-open-modal="model">⚙️ 模型与API设置</button>' +
+      renderSettingsGroup("general", "常规设置", general) + renderDialogueRules() + renderRegexRules() + '</div>';
+  }
+
+  function renderLeftDrawer() {
+    var content = ui.tab === "settings" ? renderSettingsLeft() : (ui.tab === "rooms" ? renderRoomsLeft() : renderSingleLeft());
+    return '<aside class="left-drawer ' + (ui.tab === "settings" ? "settings-drawer" : "") + '"><div data-dock-content="' + attr(ui.tab) + '">' + content + '</div></aside>';
+  }
+
+  function renderUserSummary() {
+    var s = boot.settings || {};
+    return '<section class="inspector-section user-summary"><div class="section-head"><span>👥 用户设定</span><button class="chevron" data-open-user>星殇</button></div>' +
+      '<button class="user-line" data-open-user>' + avatar(s, "large", "user") + '<span>' + h(s.userName || "星殇") + '</span></button></section>';
+  }
+  function renderCharacterCards() {
+    var chars = boot.characters || [];
+    var accept = '.json,.txt,.md,.png,.jpg,.jpeg,.webp,application/json,text/plain,text/markdown,image/png,image/jpeg,image/webp';
+    var menu = ui.charMenu ? '<div class="plus-menu"><button type="button" data-new-character>新建角色</button><button type="button" data-import-character-picker>导入角色卡</button></div>' : '';
+    return '<section class="inspector-section character-cards"><div class="section-head"><span>🎭 角色卡</span><div class="plus-wrap"><button class="plus-btn" data-toggle-character-menu aria-label="添加角色">＋</button>' + menu + '<input class="file-hidden" type="file" data-character-import-input name="cardFile" accept="' + attr(accept) + '"></div></div>' +
+      '<div class="card-grid">' + (chars.length ? chars.map(function(ch){
+        var active = boot.activeCharacter && boot.activeCharacter.id === ch.id;
+        return '<button class="character-tile ' + (active ? 'active' : '') + '" data-character-card="' + attr(ch.id) + '">' + avatar(ch, "large", "character") + '<span>' + h(ch.name) + '</span></button>';
+      }).join("") : '<div class="empty slim">暂无角色</div>') + '</div></section>';
+  }
+  function fold(label, body, open) {
+    return '<details class="fold"' + (open ? ' open' : '') + '><summary>' + h(label) + '</summary>' + body + '</details>';
+  }
+  function renderCharacterEditor(ch, isNew) {
+    ch = ch || {};
+    var actionAttr = isNew ? 'data-create-character' : 'data-save-character';
+    var title = isNew ? '新建角色' : (ch.name || '角色');
+    var hidden = isNew ? '' : '<input type="hidden" name="id" value="' + attr(ch.id) + '"><input type="hidden" name="characterId" value="' + attr(ch.id) + '">';
+    var deletePending = !isNew && ch.id && ui.deleteCharacterConfirmId === ch.id;
+    var deleteButton = !isNew && ch.id
+      ? '<button type="button" class="button danger character-delete-btn' + (deletePending ? ' confirm-delete' : '') + '" data-delete-character="' + attr(ch.id) + '">' + (deletePending ? '确认删除' : '删除角色') + '</button>'
+      : '';
+    var exportInline = !isNew && ch.id ? '<button type="button" class="upload-line upload-action" data-export-character="' + attr(ch.id) + '">▣ 导出角色卡</button>' : '';
+    return '<section class="inspector-section character-editor"><form ' + actionAttr + '>' +
+      '<div class="editor-title-row">' + (isNew ? '<div class="avatar large initial">?</div>' : avatar(ch, "large", "character")) + '<strong>' + h(title) + '</strong></div>' +
+      '<div class="editor-upload-row"><label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="avatarFile" accept="image/*"></label>' + exportInline + '</div>' + hidden +
+      '<label class="upload-line">▣ 上传背景<input class="file-hidden" type="file" name="backgroundFile" accept="image/*"></label>' +
+      '<label>背景模糊度<input name="backgroundBlur" type="range" min="0" max="20" step="1" value="' + attr(ch.backgroundBlur || 0) + '"></label>' +
+      '<label>名称<input name="name" value="' + attr(ch.name || '') + '"></label>' +
+      fold('你在ta眼中的身份', '<textarea name="userIdentity" placeholder="例如：学长、长官、主人、同事……">' + h(ch.userIdentity || '') + '</textarea>', false) +
+      fold('人设', '<textarea name="prompt">' + h(ch.prompt || '') + '</textarea>', true) +
+      fold('开场白', '<textarea name="greeting">' + h(ch.greeting || '') + '</textarea>', false) +
+      fold('场景', '<textarea name="scenario">' + h(ch.scenario || '') + '</textarea>', false) +
+      fold('示例对话', '<textarea name="exampleDialogue">' + h(ch.exampleDialogue || '') + '</textarea>', false) +
+      fold('备注 & 标签', '<textarea name="creatorNotes">' + h(ch.creatorNotes || '') + '</textarea><input name="tags" placeholder="标签，逗号分隔" value="' + attr((ch.tags || []).join('，')) + '">', false) +
+      '<div class="button-row"><button class="button primary">保存角色</button>' +
+      deleteButton + '</div></form></section>';
+  }
+  function renderUserEditor() {
+    var s = boot.settings || {};
+    return '<section class="inspector-section user-editor"><form data-save-user>' +
+      '<div class="editor-title-row">' + avatar(s, "large", "user") + '<strong>' + h(s.userName || "星殇") + '</strong></div>' +
+      '<label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="userAvatarFile" accept="image/*"></label>' +
+      '<label>名称<input name="userName" value="' + attr(s.userName || "星殇") + '"></label>' +
+      '<details class="fold" open><summary>基础设定</summary><textarea name="userPersona" placeholder="例如:用户的称呼、身份、与角色的关系、对话边界等">' + h(s.userPersona || "") + '</textarea></details>' +
+      '<button class="button primary user-save">保存用户</button></form></section>';
+  }
+  function renderSingleRight() {
+    if (ui.inspector === "user") return '<aside class="right-inspector"><div data-dock-content="single">' + renderUserEditor() + '</div></aside>';
+    var showEditor = ui.inspector === "character" && ui.characterDetailOpen && boot.activeCharacter;
+    var editor = ui.inspector === "newCharacter" ? renderCharacterEditor({}, true) : (showEditor ? renderCharacterEditor(boot.activeCharacter, false) : '');
+    return '<aside class="right-inspector"><div data-dock-content="single">' + renderUserSummary() + renderCharacterCards() + editor + '<button class="open-room-btn" data-open-modal="create-room">🏠 开房间</button></div></aside>';
+  }
+
+  function renderMembers() {
+    var room = boot.activeRoom || {};
+    var currentId = room.currentSpeakerId || room.activeSpeakerId || "";
+    var nextId = room.nextSpeakerId || "";
+    var mutedIds = new Set((room.mutedMemberIds || []).map(String));
+    var members = boot.roomMembers || [];
+    if (!members.length) return '<div class="empty slim">房间没有成员</div>';
+    function controlButton(kind, active, title, actionAttrName, id, icon, label, disabled) {
+      return '<button type="button" class="member-control-btn ' + kind + (active ? ' active' : '') + '" title="' + attr(title) + '" ' + actionAttrName + '="' + attr(id) + '"' + (disabled ? ' disabled' : '') + '>' +
+        '<span class="member-control-icon"><span class="member-control-symbol">' + icon + '</span></span>' +
+        '<span class="member-control-label">' + h(label) + '</span>' +
+      '</button>';
+    }
+    return members.map(function(m){
+      var muted = mutedIds.has(String(m.id));
+      var status = muted ? '已闭麦' : (m.id === currentId ? '正在发言' : (m.id === nextId ? '下一位' : '候场'));
+      var rowClass = 'inspector-member' + (m.id === currentId ? ' current' : '') + (m.id === nextId ? ' next' : '') + (muted ? ' muted' : '');
+      return '<div class="' + rowClass + '">' +
+        avatar(m, "small", "character") +
+        '<div class="member-text"><strong>' + h(m.name) + '</strong><span>' + h(status) + '</span></div>' +
+        '<div class="member-controls member-controls-compact">' +
+          controlButton('mute', muted, muted ? '解除禁言' : '禁言 / 闭麦', 'data-toggle-mute-member', m.id, '🎙️', muted ? '闭麦' : '禁言', false) +
+          controlButton('next', m.id === nextId, '设为下一位', 'data-set-next', m.id, '⏭️', '下一位', muted) +
+          controlButton('force', false, '唤醒 / 强制发言', 'data-force-speaker', m.id, '⚡', '发言', false) +
+        '</div></div>';
+    }).join("");
+  }
+  function renderRoomManage() {
+    var room = boot.activeRoom || {};
+    var members = boot.roomMembers || [];
+    var addOptions = (boot.characters || []).filter(function(ch){ return !(room.memberIds || []).includes(ch.id); }).map(function(ch){ return '<option value="' + attr(ch.id) + '">' + h(ch.name) + '</option>'; }).join("");
+    var expanded = !!ui.roomManageOpen;
+    var removeMode = !!ui.roomRemoveMode;
+    var grid = members.map(function(m){
+      var title = removeMode ? '点击移除 ' + (m.name || '成员') : (m.name || '成员');
+      return '<button type="button" class="room-manage-avatar' + (removeMode ? ' removable' : '') + '" ' + (removeMode ? 'data-remove-member="' + attr(m.id) + '"' : '') + ' title="' + attr(title) + '">' + avatar(m, "large", "character") + '<span>' + h(m.name) + '</span></button>';
+    }).join("");
+    grid += '<button type="button" class="room-manage-action" data-toggle-room-add title="添加成员"><span>+</span></button>' +
+      '<button type="button" class="room-manage-action remove' + (removeMode ? ' active' : '') + '" data-toggle-room-remove title="移除成员"><span>−</span></button>';
+    var addForm = ui.roomAddOpen ? '<form class="room-manage-add" data-add-member><input type="hidden" name="roomId" value="' + attr(room.id) + '"><select name="characterId">' + (addOptions || '<option value="">没有可添加角色</option>') + '</select><button class="button">添加</button></form>' : '';
+    var deleteClass = ui.deleteRoomConfirmId === room.id ? ' confirm-delete' : '';
+    var deleteText = ui.deleteRoomConfirmId === room.id ? '确认删除房间' : '删除房间';
+    return '<div class="room-manage-section' + (expanded ? ' open' : '') + '">' +
+      '<button type="button" class="room-manage-summary" data-toggle-room-manage><span>🛠️ 房间管理</span><span class="room-manage-caret">▾</span></button>' +
+      '<div class="room-manage-drawer"><div class="room-manage-inner"><div class="room-manage-grid">' + grid + '</div>' + addForm +
+      '<button type="button" class="button danger room-delete-btn' + deleteClass + '" data-delete-room-confirm="' + attr(room.id) + '">' + h(deleteText) + '</button></div></div></div>';
+  }
+  function renderRoomStatusBoard() {
+    var room = boot.activeRoom || {};
+    var current = roomCurrentSpeaker();
+    var next = roomNextSpeaker();
+    var mutedIds = new Set((room.mutedMemberIds || []).map(String));
+    function row(kind, member) {
+      var isCurrent = kind === "current";
+      var icon = isCurrent ? '⚡' : '⏳';
+      var label = isCurrent ? '正在发言...' : '下一位';
+      var missing = !member;
+      var name = missing ? '未指定' : (member.name || '成员');
+      var muted = member && mutedIds.has(String(member.id));
+      var rowClass = 'room-status-row ' + kind + (missing ? ' empty' : '') + (muted ? ' muted' : '');
+      return '<div class="' + rowClass + '"><span class="room-status-icon">' + icon + '</span>' +
+        (missing ? '<div class="avatar small initial">?</div>' : avatar(member, "small", "character")) +
+        '<div class="room-status-text"><strong>' + h(name) + '</strong><span>' + h(muted ? '已闭麦' : label) + '</span></div></div>';
+    }
+    return '<div class="room-status-board">' + row('current', current) + row('next', next) + '</div>';
+  }
+  function renderRoomInspector() {
+    var room = boot.activeRoom;
+    if (!room) return '<aside class="right-inspector"><div data-dock-content="room"><section class="inspector-section"><h3>房间中控台</h3><div class="empty slim">选择一个房间</div></section></div></aside>';
+    var current = roomCurrentSpeaker();
+    var next = roomNextSpeaker();
+    var mode = room.mode || "free";
+    var memberCount = (boot.roomMembers || []).length;
+    return '<aside class="right-inspector"><div data-dock-content="room">' +
+      '<section class="inspector-section room-rename-section"><div class="room-rename-top"><span class="room-rename-kicker">🏠 房间</span><span class="room-rename-count">' + h(memberCount) + ' 人</span></div><form class="room-rename-form" data-rename-room><input type="hidden" name="roomId" value="' + attr(room.id) + '"><input class="room-rename-input" data-room-rename-input name="name" value="' + attr(roomTitle(room)) + '" maxlength="60" placeholder="输入房间名" title="点击编辑房间名，按 Enter 保存"></form></section>' +
+      '<section class="inspector-section room-manage-card">' + renderRoomManage() + '</section>' +
+      '<section class="inspector-section room-flow-section"><div class="mode-row"><span>发言模式</span><div class="segmented" data-room-mode-buttons><button class="' + (mode === 'free' ? 'active' : '') + '" data-set-room-mode="free">自由</button><button class="' + (mode === 'round_robin' ? 'active' : '') + '" data-set-room-mode="round_robin">轮流</button><button class="' + (mode === 'called' ? 'active' : '') + '" data-set-room-mode="called">点名</button></div></div>' + renderRoomStatusBoard() + '</section>' +
+      '<section class="inspector-section member-console"><div class="section-head"><span>👥 成员 (' + h(memberCount) + ')</span></div><div class="member-list">' + renderMembers() + '</div></section></div></aside>';
+  }
+  function renderRightInspector() {
+    if (ui.tab === "rooms" || (ui.tab === "settings" && activeSessionMode() === "room")) return renderRoomInspector();
+    return renderSingleRight();
+  }
+
+  function renderModal() {
+    if (!ui.modal) return "";
+    var modal = ui.modal;
+    var title = "";
+    var body = "";
+    if (modal.type === "model") {
+      var s = boot.settings || {};
+      var models = (s.availableModels || []).length ? (s.availableModels || []).map(function(m){ var id = m.id || m.name || String(m); return '<option value="' + attr(id) + '"' + (s.model === id ? ' selected' : '') + '>' + h(m.name || id) + '</option>'; }).join("") : '<option value="' + attr(s.model || '') + '">' + h(s.model || '未获取模型') + '</option>';
+      title = "⚙️ 模型与API配置";
+      body = '<form class="modal-form" data-save-settings>' +
+        '<label>Base URL<input name="baseUrl" value="' + attr(s.baseUrl || '') + '"></label>' +
+        '<label>API Key<input name="apiKey" type="password" value="" placeholder="已设置,留空则不改"></label>' +
+        '<div class="button-row"><button type="button" class="button" data-test-model>测试连接</button><span class="status-dot"></span><button type="button" class="button" data-refresh-models>刷新(' + h((s.availableModels || []).length || 0) + ')</button></div>' +
+        '<label>Model<select name="model">' + models + '</select></label>' +
+        '<label>语言<select name="systemLanguage"><option value="zh-CN"' + (s.systemLanguage !== 'en' ? ' selected' : '') + '>中文</option><option value="en"' + (s.systemLanguage === 'en' ? ' selected' : '') + '>English</option></select></label>' +
+        '<button class="button primary block">保存模型设置</button></form>';
+    } else if (modal.type === "create-room") {
+      title = "🏠 开房间";
+      var checks = (boot.characters || []).map(function(ch){ return '<label class="room-check"><input type="checkbox" name="member" value="' + attr(ch.id) + '">' + avatar(ch, "small", "character") + '<span>' + h(ch.name) + '</span></label>'; }).join("") || '<div class="empty slim">先创建角色</div>';
+      body = '<form class="modal-form" data-create-room><label>房间名称（可选）<input name="title" placeholder="例如：主线小队、茶会"></label><label>选择成员</label><div class="room-check-list">' + checks + '</div><button class="button primary block">创建房间</button></form>';
+    } else if (modal.type === "import-character") {
+      title = "导入角色卡";
+      body = '<form class="modal-form" data-import-character><label>粘贴 JSON / YAML / 文本角色卡<textarea name="cardText" placeholder="粘贴角色卡内容"></textarea></label><button class="button primary block">导入角色卡</button></form>';
+    } else if (modal.type === "dialogue-rule") {
+      var rule = modal.id && modal.id !== "new" ? ((boot.settings && boot.settings.dialogueRules) || []).find(function(r){ return r.id === modal.id; }) : null;
+      title = rule ? "🧹 编辑规则" : "自定义规则";
+      body = '<form class="modal-form" data-dialogue-rule-form>' + (rule ? '<input type="hidden" name="ruleId" value="' + attr(rule.id) + '">' : '') +
+        '<label>规则名称<input name="ruleName" value="' + attr(rule && rule.name || '') + '"></label>' +
+        '<label>约束内容<textarea name="ruleContent">' + h(rule && rule.content || '') + '</textarea></label>' +
+        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存设置</button></div></form>';
+    } else if (modal.type === "regex-rule") {
+      var rr = modal.id && modal.id !== "new" ? ((boot.settings && boot.settings.regexRules) || []).find(function(r){ return r.id === modal.id; }) : null;
+      title = rr ? "自定义正则" : "自定义正则";
+      body = '<form class="modal-form regex-modal" data-regex-rule-form>' + (rr ? '<input type="hidden" name="ruleId" value="' + attr(rr.id) + '">' : '') +
+        '<div class="two-col"><label>规则名称<input name="regexName" value="' + attr(rr && rr.name || '') + '"></label><label>作用范围<select name="regexScope"><option value="ai"' + (!rr || rr.scope === 'ai' ? ' selected' : '') + '>AI回复</option><option value="user"' + (rr && rr.scope === 'user' ? ' selected' : '') + '>用户输入</option><option value="all"' + (rr && rr.scope === 'all' ? ' selected' : '') + '>全部</option></select></label></div>' +
+        '<label>正则表达式<input name="regexSearch" value="' + attr(rr && rr.search || '') + '"></label>' +
+        '<label>替换内容<input name="regexReplace" value="' + attr(rr && rr.replace || '') + '" placeholder="留空表示删除"></label>' +
+        '<label>优先级<input name="regexPriority" type="number" value="' + attr(rr && rr.priority || 10) + '"></label>' +
+        '<div class="two-col"><label>输入测试文本<textarea name="testText"></textarea></label><label>实时效果预览<textarea readonly></textarea></label></div>' +
+        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存</button></div></form>';
+    } else if (modal.type === "confirm") {
+      title = modal.title || "确认";
+      body = '<div class="confirm-body"><p>' + h(modal.message || "") + '</p><div class="button-row"><button type="button" class="button" data-confirm-cancel>取消</button><button type="button" class="button primary" data-confirm-ok>确认</button></div></div>';
+    }
+    return '<div class="modal-backdrop"><div class="modal-card modal-card-' + attr(modal.type || "default") + '"><div class="modal-head"><h2>' + h(title) + '</h2><button class="modal-close" data-close-modal>×</button></div>' + body + '</div></div>';
+  }
+
+  function renderShell() {
+    if (isWidget) return '<div class="widget-shell">' + renderCenter() + '</div>';
+    return '<div class="tavern-shell left-open right-open" data-dock="' + attr(ui.tab) + '">' +
+      '<div class="left-wing">' + renderLeftDrawer() + renderNavRail() + '</div>' + renderCenter() + '<div class="right-wing">' + renderRightInspector() + '</div>' + renderModal() + '</div>';
+  }
+  function render() {
+    applyDensity();
+    if (!app) return;
+    app.innerHTML = renderShell();
+    if (ui.error) {
+      var dock = app.querySelector(".left-drawer [data-dock-content]");
+      if (dock) dock.insertAdjacentHTML("afterbegin", '<div class="error-banner">' + h(ui.error) + '</div>');
+    }
+    bind();
+    scrollDown(false);
+    if (ui.busy) setBusy(true);
+  }
+  function scrollDown(smooth) {
+    var el = document.getElementById("messages");
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  }
+  async function run(fn) {
+    try { ui.error = ""; setBusy(true); await fn(); }
+    catch (error) { showError(error); }
+    finally { ui.busy = false; setBusy(false); }
+  }
+  async function runSoft(fn) {
+    try { ui.error = ""; await fn(); }
+    catch (error) { showError(error); }
+  }
+  function submitComposer(form) {
+    if (!form) return;
+    if (typeof form.requestSubmit === "function") form.requestSubmit();
+    else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  }
+  function bindEnterToSend(form) {
+    var textarea = form && form.querySelector('textarea[name="message"]');
+    if (!textarea) return;
+    textarea.addEventListener("input", function(){
+      if (form.matches("[data-room-composer]")) ui.roomDraft = textarea.value;
+      else ui.singleDraft = textarea.value;
+    });
+    textarea.addEventListener("keydown", function(e){
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+      if (ui.busy) return;
+      e.preventDefault();
+      submitComposer(form);
+    });
+  }
+  function appendLocalMessage(message, mode) {
+    if (mode === "room") {
+      boot.activeRoom = boot.activeRoom || { messages: [] };
+      boot.activeRoom.messages = (boot.activeRoom.messages || []).concat([message]);
+    } else {
+      boot.activeChat = boot.activeChat || { messages: [] };
+      boot.activeChat.messages = (boot.activeChat.messages || []).concat([message]);
+    }
+  }
+  function removePending(id, mode) {
+    if (mode === "room" && boot.activeRoom) boot.activeRoom.messages = (boot.activeRoom.messages || []).filter(function(m){ return m.id !== id; });
+    if (mode === "single" && boot.activeChat) boot.activeChat.messages = (boot.activeChat.messages || []).filter(function(m){ return m.id !== id; });
+  }
+
+  async function sendSingle(form) {
+    var text = (new FormData(form).get("message") || "").toString().trim();
+    if (!text || !boot.activeCharacter) return;
+    await run(async function(){
+      var data = await pageAction("send-message", { message: text });
+      ui.singleDraft = "";
+      mergeActionState(data); render(); scrollDown(true);
+      var actionData = data.actionData || (data.result && data.result.data) || {};
+      var chatId = actionData.chatId || (boot.activeChat && boot.activeChat.id);
+      if (boot.settings && boot.settings.streamEnabled !== false) await streamSingle(chatId); else await generateSingle(chatId);
+    });
+  }
+  async function generateSingle(chatId) {
+    var data = await pageAction("generate-reply", { chatId: chatId });
+    mergeActionState(data); render(); scrollDown(true);
+  }
+  async function streamSingle(chatId) {
+    var pending = { id: "pending-" + Date.now(), role: "assistant", content: "", displayContent: "", status: "pending" };
+    appendLocalMessage(pending, "single"); render();
+    var accumulated = "";
+    await readSse("generate-reply-stream", { chatId: chatId || (boot.activeChat && boot.activeChat.id) }, function(event, data){
+      if (event === "delta") { accumulated += data.text || ""; var row = app.querySelector('[data-msg-id="' + pending.id + '"] .message-content'); if (row) row.innerHTML = renderContent(accumulated); scrollDown(true); }
+      else if (event === "final") { removePending(pending.id, "single"); appendLocalMessage(data.message, "single"); render(); scrollDown(true); }
+      else if (event === "error") { removePending(pending.id, "single"); appendLocalMessage({ id: pending.id + "-error", role: "assistant", content: data.error || "Stream failed.", error: true }, "single"); render(); }
+    });
+    try { await reload(); } catch (_) {}
+  }
+  async function streamSingleRegenerate(messageId) {
+    var chat = boot.activeChat || {};
+    var messages = chat.messages || [];
+    var idx = messages.findIndex(function(m){ return m && m.id === messageId; });
+    if (idx < 0) { await streamSingle(chat.id); return; }
+    var original = messages[idx] || {};
+    var working = Object.assign({}, original, { content: "", displayContent: "", status: "pending", error: false });
+    messages[idx] = working;
+    render();
+    var accumulated = "";
+    await readSse("regenerate-reply-stream", { chatId: chat.id, messageId: messageId }, function(event, data){
+      if (event === "delta") { accumulated += data.text || ""; var row = app.querySelector('[data-msg-id="' + messageId + '"] .message-content'); if (row) row.innerHTML = renderContent(accumulated); scrollDown(true); }
+      else if (event === "final") { var current = (boot.activeChat && boot.activeChat.messages) || []; var finalIdx = current.findIndex(function(m){ return m && m.id === messageId; }); if (finalIdx >= 0) current[finalIdx] = data.message; else appendLocalMessage(data.message, "single"); render(); scrollDown(true); }
+      else if (event === "error") { var currentErr = (boot.activeChat && boot.activeChat.messages) || []; var errIdx = currentErr.findIndex(function(m){ return m && m.id === messageId; }); if (errIdx >= 0) currentErr[errIdx] = Object.assign({}, original, { content: data.error || "Stream failed.", displayContent: data.error || "Stream failed.", error: true, status: "done" }); render(); }
+    });
+    try { await reload(); } catch (_) {}
+  }
+  async function sendRoom(form) {
+    var text = (new FormData(form).get("message") || "").toString().trim();
+    if (!text || !boot.activeRoom) return;
+    await run(async function(){
+      var data = await pageAction("send-room-message", { message: text });
+      ui.roomDraft = "";
+      mergeActionState(data); render(); scrollDown(true);
+      if (boot.settings && boot.settings.streamEnabled !== false) await streamRoom(false, {}); else await generateRoom(false, {});
+    });
+  }
+  async function generateRoom(force, extra) {
+    extra = extra || {};
+    var data = await pageAction("generate-room-reply", Object.assign({ forceContinue: force ? "1" : "" }, extra));
+    mergeActionState(data); render(); scrollDown(true);
+  }
+  async function streamRoom(force, extra) {
+    extra = extra || {};
+    var current = roomCurrentSpeaker();
+    var pending = { id: "pending-room-" + Date.now(), role: "assistant", speakerId: (current && current.id) || (boot.activeRoom && boot.activeRoom.currentSpeakerId) || "", speakerName: current && current.name || "角色", content: "", displayContent: "", status: "pending" };
+    appendLocalMessage(pending, "room"); render();
+    var accumulated = "";
+    await readSse("generate-room-reply-stream", Object.assign({ forceContinue: force ? "1" : "" }, extra), function(event, data){
+      if (event === "delta") { accumulated += data.text || ""; var row = app.querySelector('[data-msg-id="' + pending.id + '"] .message-content'); if (row) row.innerHTML = renderContent(accumulated); scrollDown(true); }
+      else if (event === "final") { removePending(pending.id, "room"); appendLocalMessage(data.message, "room"); render(); scrollDown(true); }
+      else if (event === "error") { removePending(pending.id, "room"); appendLocalMessage({ id: pending.id + "-error", role: "assistant", speakerId: pending.speakerId, speakerName: pending.speakerName, content: data.error || "Stream failed.", error: true }, "room"); render(); }
+    });
+    try { await reload(); } catch (_) {}
+  }
+  async function streamRoomRegenerate(messageId) {
+    var room = boot.activeRoom || {};
+    var messages = room.messages || [];
+    var idx = messages.findIndex(function(m){ return m && m.id === messageId; });
+    if (idx < 0) { await streamRoom(false, { regenerate: true, messageId: messageId }); return; }
+    var original = messages[idx] || {};
+    messages[idx] = Object.assign({}, original, { content: "", displayContent: "", status: "pending", error: false });
+    render();
+    var accumulated = "";
+    await readSse("regenerate-room-reply-stream", { messageId: messageId }, function(event, data){
+      if (event === "delta") {
+        accumulated += data.text || "";
+        var row = app.querySelector('[data-msg-id="' + messageId + '"] .message-content');
+        if (row) row.innerHTML = renderContent(accumulated);
+      } else if (event === "final") {
+        var current = (boot.activeRoom && boot.activeRoom.messages) || [];
+        var finalIdx = current.findIndex(function(m){ return m && m.id === messageId; });
+        if (finalIdx >= 0) current[finalIdx] = data.message;
+        else appendLocalMessage(data.message, "room");
+        if (data.renderContext) boot.renderContext = data.renderContext;
+        render();
+      } else if (event === "error") {
+        var currentErr = (boot.activeRoom && boot.activeRoom.messages) || [];
+        var errIdx = currentErr.findIndex(function(m){ return m && m.id === messageId; });
+        if (errIdx >= 0) currentErr[errIdx] = Object.assign({}, original, { content: data.error || "Stream failed.", displayContent: data.error || "Stream failed.", error: true, status: "done" });
+        render();
+      }
+    });
+    try { await reload(); } catch (_) {}
+  }
+  async function readSse(action, data, onEvent) {
+    var fd = new FormData();
+    Object.keys(data || {}).forEach(function(key){ if (data[key] != null && data[key] !== "") fd.set(key, data[key]); });
+    fd.set("action", action); fd.set("ajax", "1");
+    var res = await fetch(routeUrl(postPath()), { method: "POST", body: fd });
+    if (!res.ok && !(res.headers.get("content-type") || "").includes("text/event-stream")) {
+      var json = await res.json().catch(function(){ return null; });
+      throw new Error(json && json.error || ("HTTP " + res.status));
+    }
+    var reader = res.body.getReader();
+    var decoder = new TextDecoder();
+    var buffer = "";
+    function packet(raw) {
+      if (!raw.trim()) return;
+      var event = "message";
+      var lines = [];
+      raw.split(/\r?\n/).forEach(function(line){ if (line.indexOf("event:") === 0) event = line.slice(6).trim(); else if (line.indexOf("data:") === 0) lines.push(line.slice(5).trim()); });
+      if (!lines.length) return;
+      var payload;
+      try { payload = JSON.parse(lines.join("\n")); } catch (_) { payload = { text: lines.join("\n") }; }
+      onEvent(event, payload);
+    }
+    while (true) {
+      var chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      var parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() || "";
+      parts.forEach(packet);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) packet(buffer);
+  }
+
+  function bind() {
+    if (!app) return;
+    app.querySelectorAll("[data-tab]").forEach(function(btn){
+      btn.addEventListener("click", function(){ ui.tab = btn.dataset.tab; ui.charMenu = false; if (ui.tab === "settings") ui.settingsPanel = "general"; if (ui.tab === "single") ui.inspector = "character"; render(); });
+    });
+    app.querySelectorAll("[data-settings-toggle]").forEach(function(btn){
+      btn.addEventListener("click", function(){
+        var next = btn.dataset.settingsToggle || "general";
+        ui.settingsPanel = ui.settingsPanel === next ? "" : next;
+        render();
+      });
+    });
+    app.querySelectorAll("[data-open-modal]").forEach(function(btn){
+      btn.addEventListener("click", function(){ ui.modal = { type: btn.dataset.openModal }; ui.charMenu = false; render(); });
+    });
+    app.querySelectorAll("[data-close-modal]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.modal = null; render(); }); });
+    var backdrop = app.querySelector(".modal-backdrop");
+    if (backdrop) backdrop.addEventListener("click", function(e){ if (e.target === backdrop) { ui.modal = null; render(); } });
+
+    ;(function(){
+      var f = app.querySelector("[data-single-composer]");
+      if (f) { f.addEventListener("submit", function(e){ e.preventDefault(); sendSingle(e.currentTarget); }); bindEnterToSend(f); }
+    })();
+    ;(function(){
+      var f = app.querySelector("[data-room-composer]");
+      if (f) { f.addEventListener("submit", function(e){ e.preventDefault(); sendRoom(e.currentTarget); }); bindEnterToSend(f); }
+    })();
+    var cont = app.querySelector("[data-room-continue]");
+    if (cont) cont.addEventListener("click", function(){ run(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamRoom(true, {}); else await generateRoom(true, {}); }); });
+
+    app.querySelectorAll("[data-select-character]").forEach(function(btn){
+      btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); run(async function(){ mergeActionState(await pageAction("select-character", { characterId: btn.dataset.selectCharacter })); ui.tab = "single"; ui.inspector = "character"; ui.characterDetailOpen = false; ui.charMenu = false; render(); }); });
+    });
+    app.querySelectorAll("[data-character-card]").forEach(function(btn){
+      btn.addEventListener("click", function(e){
+        e.preventDefault();
+        e.stopPropagation();
+        var characterId = btn.dataset.characterCard;
+        var isActive = boot.activeCharacter && String(boot.activeCharacter.id) === String(characterId);
+        if (isActive) {
+          var wasOpen = ui.tab === "single" && ui.inspector === "character" && ui.characterDetailOpen;
+          ui.tab = "single";
+          ui.inspector = "character";
+          ui.characterDetailOpen = !wasOpen;
+          ui.charMenu = false;
+          ui.deleteCharacterConfirmId = "";
+          render();
+          return;
+        }
+        run(async function(){
+          mergeActionState(await pageAction("select-character", { characterId: characterId }));
+          ui.tab = "single";
+          ui.inspector = "character";
+          ui.characterDetailOpen = false;
+          ui.charMenu = false;
+          ui.deleteCharacterConfirmId = "";
+          render();
+        });
+      });
+    });
+    app.querySelectorAll("[data-select-room]").forEach(function(btn){
+      btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("select-room", { roomId: btn.dataset.selectRoom })); ui.tab = "rooms"; render(); }); });
+    });
+    var newChat = app.querySelector("[data-new-chat]");
+    if (newChat) newChat.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("new-chat", { characterId: boot.activeCharacter && boot.activeCharacter.id || "" })); ui.tab = "single"; render(); }); });
+    var openUser = app.querySelector("[data-open-user]");
+    if (openUser) openUser.addEventListener("click", function(){ ui.inspector = "user"; ui.charMenu = false; render(); });
+    var toggleCharMenu = app.querySelector("[data-toggle-character-menu]");
+    if (toggleCharMenu) toggleCharMenu.addEventListener("click", function(e){ e.stopPropagation(); ui.charMenu = !ui.charMenu; render(); });
+    var newChar = app.querySelector("[data-new-character]");
+    if (newChar) newChar.addEventListener("click", function(){ ui.inspector = "newCharacter"; ui.characterDetailOpen = false; ui.charMenu = false; render(); });
+    var importPicker = app.querySelector("[data-import-character-picker]");
+    var importInput = app.querySelector("[data-character-import-input]");
+    if (importPicker && importInput) {
+      importPicker.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.charMenu = false; importInput.click(); });
+      importInput.addEventListener("change", function(){
+        if (!importInput.files || !importInput.files[0]) return;
+        run(async function(){
+          var fd = new FormData();
+          fd.set("cardFile", importInput.files[0]);
+          mergeActionState(await pageAction("import-character", fd));
+          ui.tab = "single";
+          ui.inspector = "character";
+          ui.characterDetailOpen = false;
+          await reload();
+        });
+      });
+    }
+
+    ;(function(){
+      var f = app.querySelector("[data-create-character]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("create-character", fd)); ui.inspector = "character"; ui.characterDetailOpen = false; ui.tab = "single"; await reload(); }); });
+    })();
+    ;(function(){
+      var f = app.querySelector("[data-import-character]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("import-character", fd)); ui.modal = null; ui.tab = "single"; ui.inspector = "character"; await reload(); }); });
+    })();
+    ;(function(){
+      var f = app.querySelector("[data-save-character]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); if (!fd.get("id") && !fd.get("characterId") && boot.activeCharacter && boot.activeCharacter.id) fd.set("id", boot.activeCharacter.id); run(async function(){ mergeActionState(await pageAction("save-character", fd)); ui.inspector = "character"; await reload(); }); });
+    })();
+    app.querySelectorAll("[data-export-character]").forEach(function(btn){
+      btn.addEventListener("click", function(e){
+        e.preventDefault();
+        e.stopPropagation();
+        var characterId = btn.dataset.exportCharacter;
+        run(async function(){
+          var data = await pageAction("export-character", { characterId: characterId });
+          var actionData = data.actionData || (data.result && data.result.data) || data;
+          var exported = actionData && actionData.character;
+          if (!exported) throw new Error("导出失败：角色数据为空。");
+          var fileName = (actionData && actionData.fileName) || (safeFileName(exported.name || characterId, "character") + ".json");
+          downloadJson(fileName, exported);
+        });
+      });
+    });
+    app.querySelectorAll("[data-delete-character]").forEach(function(btn){
+      btn.addEventListener("click", function(e){
+        e.preventDefault();
+        e.stopPropagation();
+        var characterId = btn.dataset.deleteCharacter;
+        if (ui.deleteCharacterConfirmId !== characterId) {
+          ui.deleteCharacterConfirmId = characterId;
+          btn.classList.add("confirm-delete");
+          btn.textContent = "确认删除";
+          return;
+        }
+        run(async function(){
+          mergeActionState(await pageAction("delete-character", { characterId: characterId }));
+          ui.inspector = "character";
+          ui.deleteCharacterConfirmId = "";
+          if (Object.prototype.hasOwnProperty.call(ui, "characterDetailOpen")) ui.characterDetailOpen = false;
+          await reload();
+        });
+      });
+    });
+    app.querySelectorAll("[data-confirm-ok]").forEach(function(btn){ btn.addEventListener("click", function(){ if (typeof ui._confirm === "function") ui._confirm(); ui._confirm = null; ui.modal = null; render(); }); });
+    app.querySelectorAll("[data-confirm-cancel]").forEach(function(btn){ btn.addEventListener("click", function(){ ui._confirm = null; ui.modal = null; render(); }); });
+
+    ;(function(){
+      var f = app.querySelector("[data-create-room]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var form = e.currentTarget; var fd = new FormData(form); var ids = Array.from(form.querySelectorAll('input[name="member"]:checked')).map(function(x){ return x.value; }); fd.set("memberIds", ids.join(",")); run(async function(){ mergeActionState(await pageAction("create-room", fd)); ui.modal = null; ui.tab = "rooms"; await reload(); }); });
+    })();
+    ;(function(){
+      var f = app.querySelector("[data-rename-room]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("rename-room", fd)); render(); }); });
+    })();
+    app.querySelectorAll("[data-delete-room]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.stopPropagation(); confirmAction("删除房间", "删除该房间？", function(){ run(async function(){ mergeActionState(await pageAction("delete-room", { roomId: btn.dataset.deleteRoom })); await reload(); }); }); }); });
+    app.querySelectorAll("[data-toggle-room-manage]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.roomManageOpen = !ui.roomManageOpen; if (!ui.roomManageOpen) { ui.roomAddOpen = false; ui.roomRemoveMode = false; ui.deleteRoomConfirmId = ""; } render(); }); });
+    app.querySelectorAll("[data-toggle-room-add]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.roomManageOpen = true; ui.roomAddOpen = !ui.roomAddOpen; ui.roomRemoveMode = false; ui.deleteRoomConfirmId = ""; render(); }); });
+    app.querySelectorAll("[data-toggle-room-remove]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.roomManageOpen = true; ui.roomRemoveMode = !ui.roomRemoveMode; ui.roomAddOpen = false; ui.deleteRoomConfirmId = ""; render(); }); });
+    app.querySelectorAll("[data-delete-room-confirm]").forEach(function(btn){ btn.addEventListener("click", function(e){
+      e.preventDefault();
+      e.stopPropagation();
+      var roomId = btn.dataset.deleteRoomConfirm;
+      if (ui.deleteRoomConfirmId !== roomId) {
+        ui.deleteRoomConfirmId = roomId;
+        btn.classList.add("confirm-delete");
+        btn.textContent = "确认删除房间";
+        return;
+      }
+      run(async function(){
+        mergeActionState(await pageAction("delete-room", { roomId: roomId }));
+        ui.deleteRoomConfirmId = "";
+        ui.roomManageOpen = false;
+        await reload();
+      });
+    }); });
+    app.querySelectorAll("[data-set-current]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setCurrent })); render(); }); }); });
+    app.querySelectorAll("[data-set-next]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-next-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setNext })); render(); }); }); });
+    app.querySelectorAll("[data-force-speaker]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.forceSpeaker })); if (boot.settings && boot.settings.streamEnabled !== false) await streamRoom(true, { targetSpeakerId: btn.dataset.forceSpeaker }); else await generateRoom(true, { targetSpeakerId: btn.dataset.forceSpeaker }); }); }); });
+    app.querySelectorAll("[data-set-room-mode]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("update-room-mode", { roomId: boot.activeRoom && boot.activeRoom.id, mode: btn.dataset.setRoomMode })); render(); }); }); });
+    ;(function(){
+      var f = app.querySelector("[data-add-member]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("add-room-member", fd)); ui.roomAddOpen = false; ui.roomManageOpen = true; render(); }); });
+    })();
+    app.querySelectorAll("[data-remove-member]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("remove-room-member", { roomId: boot.activeRoom && boot.activeRoom.id, characterId: btn.dataset.removeMember })); ui.roomManageOpen = true; ui.roomRemoveMode = true; render(); }); }); });
+    app.querySelectorAll("[data-toggle-mute-member]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("toggle-room-member-muted", { roomId: boot.activeRoom && boot.activeRoom.id, characterId: btn.dataset.toggleMuteMember })); render(); }); }); });
+
+    app.querySelectorAll("[data-delete-msg]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); run(async function(){ mergeActionState(await pageAction("delete-message", {
+  chatId: btn.dataset.chatId || "",
+  roomId: btn.dataset.roomId || "",
+  messageId: btn.dataset.deleteMsg
+})); await reload(); }); }); });
+    app.querySelectorAll("[data-regenerate-msg]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamSingleRegenerate(btn.dataset.regenerateMsg); else { mergeActionState(await pageAction("regenerate-last", { messageId: btn.dataset.regenerateMsg })); await reload(); } }); }); });
+    app.querySelectorAll("[data-room-regenerate]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamRoomRegenerate(btn.dataset.roomRegenerate); else { mergeActionState(await pageAction("regenerate-room-reply", { messageId: btn.dataset.roomRegenerate })); await reload(); } }); }); });
+    app.querySelectorAll("[data-switch-version]").forEach(function(btn){ btn.addEventListener("click", function(){ if (btn.disabled || Number(btn.dataset.versionIdx) < 0) return; var target = currentMessageTarget(); run(async function(){ mergeActionState(await pageAction("switch-version", { chatId: target.type === "single" ? target.chatId : "", roomId: target.type === "room" ? target.roomId : "", messageId: btn.dataset.switchVersion, versionIdx: btn.dataset.versionIdx })); await reload(); }); }); });
+    app.querySelectorAll("[data-edit-msg]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.editingMessageId = btn.dataset.editMsg; render(); }); });
+    var cancelEdit = app.querySelector("[data-cancel-edit]");
+    if (cancelEdit) cancelEdit.addEventListener("click", function(){ ui.editingMessageId = ""; render(); });
+    ;(function(){
+      var f = app.querySelector("[data-edit-message-form]");
+      if (f) f.addEventListener("submit", function(e){
+        e.preventDefault();
+        var fd = new FormData(e.currentTarget);
+        run(async function(){
+          mergeActionState(await pageAction("edit-message", fd));
+          ui.editingMessageId = "";
+          await reload();
+        });
+      });
+    })();
+
+    app.querySelectorAll("[data-toggle-stream]").forEach(function(btn){ btn.addEventListener("click", function(){
+      run(async function(){
+        mergeActionState(await pageAction("save-settings", { streamEnabled: btn.dataset.toggleStream === "1" ? "1" : "0" }));
+        render();
+      });
+    }); });
+    ;(function(){
+      var f = app.querySelector("[data-save-settings]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-settings", fd)); ui.modal = null; await reload(); }); });
+    })();
+    ;(function(){
+      var f = app.querySelector("[data-save-user]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-user-profile", fd)); ui.inspector = "character"; await reload(); }); });
+    })();
+    ;(function(){
+      var btn = app.querySelector("[data-test-model]");
+      if (btn) btn.addEventListener("click", function(e){ var f = e.currentTarget.closest("form"); if (!f) return; var fd = new FormData(f); run(async function(){ await pageAction("test-model", fd); }); });
+    })();
+    ;(function(){
+      var btn = app.querySelector("[data-refresh-models]");
+      if (btn) btn.addEventListener("click", function(e){ var f = e.currentTarget.closest("form"); if (!f) return; var fd = new FormData(f); run(async function(){ mergeActionState(await pageAction("refresh-models", fd)); await reload(); ui.modal = { type: "model" }; }); });
+    })();
+
+    app.querySelectorAll("[data-toggle-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("toggle-dialogue-rule", { ruleId: btn.dataset.toggleDialogueRule })); await reload(); }); }); });
+    app.querySelectorAll("[data-delete-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("delete-dialogue-rule", { ruleId: btn.dataset.deleteDialogueRule })); await reload(); }); }); });
+    app.querySelectorAll("[data-edit-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.modal = { type: "dialogue-rule", id: btn.dataset.editDialogueRule }; render(); }); });
+    var openDialogue = app.querySelector("[data-open-dialogue-rule]");
+    if (openDialogue) openDialogue.addEventListener("click", function(){ ui.modal = { type: "dialogue-rule", id: "new" }; render(); });
+    var openDialogueImport = app.querySelector("[data-open-dialogue-import]");
+    var dialogueImportInput = app.querySelector("[data-dialogue-import-input]");
+    if (openDialogueImport && dialogueImportInput) {
+      openDialogueImport.addEventListener("click", function(e){ e.preventDefault(); dialogueImportInput.click(); });
+      dialogueImportInput.addEventListener("change", function(){
+        if (!dialogueImportInput.files || !dialogueImportInput.files[0]) return;
+        run(async function(){
+          var fd = new FormData();
+          fd.set("rulesJson", await readTextFile(dialogueImportInput.files[0]));
+          mergeActionState(await pageAction("import-dialogue-rules", fd));
+          dialogueImportInput.value = "";
+          await reload();
+        });
+      });
+    }
+    ;(function(){
+      var f = app.querySelector("[data-dialogue-rule-form]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); var action = fd.get("ruleId") ? "update-dialogue-rule" : "add-dialogue-rule"; run(async function(){ mergeActionState(await pageAction(action, fd)); ui.modal = null; await reload(); }); });
+    })();
+
+    app.querySelectorAll("[data-toggle-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("toggle-regex-rule", { ruleId: btn.dataset.toggleRegexRule })); await reload(); }); }); });
+    app.querySelectorAll("[data-delete-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("delete-regex-rule", { ruleId: btn.dataset.deleteRegexRule })); await reload(); }); }); });
+    app.querySelectorAll("[data-edit-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.modal = { type: "regex-rule", id: btn.dataset.editRegexRule }; render(); }); });
+    var openRegex = app.querySelector("[data-open-regex-rule]");
+    if (openRegex) openRegex.addEventListener("click", function(){ ui.modal = { type: "regex-rule", id: "new" }; render(); });
+    var openRegexImport = app.querySelector("[data-open-regex-import]");
+    var regexImportInput = app.querySelector("[data-regex-import-input]");
+    if (openRegexImport && regexImportInput) {
+      openRegexImport.addEventListener("click", function(e){ e.preventDefault(); regexImportInput.click(); });
+      regexImportInput.addEventListener("change", function(){
+        if (!regexImportInput.files || !regexImportInput.files[0]) return;
+        run(async function(){
+          var fd = new FormData();
+          fd.set("rulesJson", await readTextFile(regexImportInput.files[0]));
+          mergeActionState(await pageAction("import-regex-rules", fd));
+          regexImportInput.value = "";
+          await reload();
+        });
+      });
+    }
+    ;(function(){
+      var f = app.querySelector("[data-regex-rule-form]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); var action = fd.get("ruleId") ? "update-regex-rule" : "add-regex-rule"; run(async function(){ mergeActionState(await pageAction(action, fd)); ui.modal = null; await reload(); }); });
+    })();
+
+    var menu = app.querySelector(".plus-menu");
+    if (menu) menu.addEventListener("click", function(e){ e.stopPropagation(); });
+    document.onclick = function(){
+      if (ui.charMenu) { ui.charMenu = false; render(); }
+    };
+  }
+
+  window.addEventListener("resize", function(){ applyDensity(); }, { passive: true });
+  applyDensity();
+  render();
+})();

@@ -1,0 +1,37 @@
+{
+  "id": "hana-tavern",
+  "name": "Hana Tavern",
+  "version": "0.6.0-alpha.1",
+  "description": "Hana Tavern V2 Alpha App Shell inside Hana.",
+  "trust": "full-access",
+  "capabilities": [
+    "session",
+    "model.sample"
+  ],
+  "main": "index.js",
+  "contributes": {
+    "page": {
+      "title": "Hana Tavern",
+      "route": "/page"
+    },
+    "widget": {
+      "title": "Tavern",
+      "route": "/widget"
+    },
+    "routes": [
+      "./routes/page-entry.js"
+    ],
+    "extensions": [
+      "./extensions/tavern-context.js"
+    ],
+    "tools": [
+      "./tools/list-characters.js",
+      "./tools/save-character.js",
+      "./tools/import-character.js",
+      "./tools/load-character.js",
+      "./tools/unload-character.js",
+      "./tools/tavern-chat.js",
+      "./tools/delete-character.js"
+    ]
+  }
+}
