@@ -105,6 +105,7 @@ export async function handleChatAction(action, body, ctx = {}) {
       ...chat,
       title: String(source?.title || parsed?.title || `${character.name} / 导入 ${new Date().toLocaleString("zh-CN", { hour12: false })}`),
       messages,
+      contextMemory: source?.contextMemory || parsed?.contextMemory || {},
       updatedAt: nowIso()
     };
     await writeChat(imported, ctx);

@@ -233,11 +233,31 @@
     if (!value) return "";
     try { return new Date(value).toLocaleString("zh-CN", { hour12: false }); } catch (_) { return String(value); }
   }
-  function currentCharacterMemory() {
+  function currentContextMemory() {
+    if (currentMode() === "room") return (boot.activeRoom && boot.activeRoom.contextMemory) || {};
+    return (boot.activeChat && boot.activeChat.contextMemory) || {};
+  }
+  function currentContextCharacter() {
+    if (currentMode() === "room") {
+      var speaker = roomCurrentSpeaker && roomCurrentSpeaker();
+      if (speaker && speaker.id) return speaker;
+      return (boot.roomMembers || [])[0] || null;
+    }
+    return boot.activeCharacter || null;
+  }
+  function currentStorySummary() {
+    var cm = currentContextMemory();
     var s = boot.settings || {};
-    var id = boot.activeCharacter && boot.activeCharacter.id || "";
-    var map = s.characterMemories || {};
-    return id ? (map[id] || "") : "";
+    return cm.storySummary || s.storySummary || "";
+  }
+  function currentCharacterMemory() {
+    var cm = currentContextMemory();
+    var s = boot.settings || {};
+    var ch = currentContextCharacter();
+    var id = ch && ch.id || "";
+    var map = cm.characterMemories || {};
+    var legacyMap = s.characterMemories || {};
+    return id ? (map[id] || legacyMap[id] || "") : "";
   }
 
   function currentMessageTarget() {
@@ -480,6 +500,7 @@
       '<label>🌡️ 温度<input name="temperature" type="number" step="0.01" value="' + attr(s.temperature || 0.85) + '"></label>' +
       '<div class="two-col"><label>🎯 Top P<input name="topP" type="number" step="0.01" value="' + attr(s.topP || 0.9) + '"></label><label>🚫 频率惩罚<input name="frequencyPenalty" type="number" step="0.01" value="' + attr(s.frequencyPenalty || 0.2) + '"></label></div>' +
       '<div class="two-col"><label>⌁ 单次最大字数<input name="maxTokens" type="number" value="' + attr(s.maxTokens || 900) + '"></label><label>🧠 记忆长度<input name="memoryLength" type="number" value="' + attr(s.memoryLength || 4096) + '"></label></div>' +
+      '<label>🪟 最近消息窗口<input name="recentMessageLimit" type="number" min="4" max="80" value="' + attr(s.recentMessageLimit || 20) + '"></label>' +
       '<div class="two-col"><label>字号<input name="chatFontSize" type="number" value="' + attr(s.chatFontSize || 16) + '"></label><label>字体<select name="chatFontFamily"><option value="sans"' + (s.chatFontFamily !== 'serif' ? ' selected' : '') + '>衬线体</option><option value="serif"' + (s.chatFontFamily === 'serif' ? ' selected' : '') + '>宋体/衬线</option></select></label></div>' +
       renderStreamSwitch(s) +
       '<label>显示密度<select name="uiDensity"><option value="auto"' + (s.uiDensity === 'auto' || !s.uiDensity ? ' selected' : '') + '>自动</option><option value="compact"' + (s.uiDensity === 'compact' ? ' selected' : '') + '>紧凑</option><option value="normal"' + (s.uiDensity === 'normal' ? ' selected' : '') + '>标准</option><option value="comfortable"' + (s.uiDensity === 'comfortable' ? ' selected' : '') + '>舒适</option></select></label>' +
@@ -679,13 +700,15 @@
         '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存</button></div></form>';
     } else if (modal.type === "context-memory") {
       var ms = boot.settings || {};
-      var charId = boot.activeCharacter && boot.activeCharacter.id || "";
+      var ctxChar = currentContextCharacter();
+      var charId = ctxChar && ctxChar.id || "";
       title = "🧠 上下文与长效记忆";
       body = '<form class="modal-form context-memory-form" data-save-context-memory>' +
-        '<label>故事概要<textarea name="storySummary" placeholder="用于压缩当前主线、时间线、核心事件。">' + h(ms.storySummary || "") + '</textarea></label>' +
-        '<label>全局长效记忆<textarea name="globalMemory" placeholder="用于固定宏观设定、世界观、长期规则，防止多 AI 记忆打架。">' + h(ms.globalMemory || "") + '</textarea></label>' +
+        '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">' +
+        '<label>故事概要<textarea name="storySummary" placeholder="保存到当前聊天/房间，用于压缩当前主线、时间线、核心事件。">' + h(currentStorySummary()) + '</textarea></label>' +
+        '<label>全局长效记忆<textarea name="globalMemory" placeholder="保存到全局设置，用于固定宏观设定、世界观、长期规则。">' + h(ms.globalMemory || "") + '</textarea></label>' +
         '<input type="hidden" name="characterId" value="' + attr(charId) + '">' +
-        (charId ? '<label>当前角色关系 / 好感度 / 核心共同经历<textarea name="characterMemory" placeholder="只注入给当前角色。">' + h(currentCharacterMemory()) + '</textarea></label>' : '<div class="empty slim">选择单聊角色后，可以补充该角色专属记忆。</div>') +
+        (charId ? '<label>当前角色关系 / 好感度 / 核心共同经历' + (ctxChar && ctxChar.name ? '<span class="field-hint">' + h(ctxChar.name) + '</span>' : '') + '<textarea name="characterMemory" placeholder="保存到当前聊天/房间，只注入给该角色。">' + h(currentCharacterMemory()) + '</textarea></label>' : '<div class="empty slim">选择单聊角色或房间发言人后，可以补充角色专属记忆。</div>') +
         '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存并注入</button></div></form>';
     } else if (modal.type === "chat-history") {
       title = "🗂️ 聊天记录";

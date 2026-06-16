@@ -1,5 +1,8 @@
-const { ensureStore, readSettings, writeSettings } = await import("../../lib/store.js");
+const { ensureStore, readSettings, writeSettings, readState } = await import("../../lib/store.js");
 const { field, hasField } = await import("./utils.js");
+const { getChat, writeChat } = await import("../../lib/chats.js");
+const { getRoom, writeRoom } = await import("../../lib/rooms.js");
+const { buildContextMemoryPatch } = await import("../../lib/context-memory.js");
 
 export const actions = new Set([
   "save-settings",
@@ -73,6 +76,7 @@ export async function handleSettingsAction(action, body, ctx = {}) {
       frequencyPenalty: hasField(body, "frequencyPenalty") ? field(body, "frequencyPenalty") : existing.frequencyPenalty,
       maxTokens: hasField(body, "maxTokens") ? field(body, "maxTokens") : existing.maxTokens,
       memoryLength: field(body, "memoryLength") || existing.memoryLength,
+      recentMessageLimit: hasField(body, "recentMessageLimit") ? field(body, "recentMessageLimit") : existing.recentMessageLimit,
       streamEnabled: hasField(body, "streamEnabled")
         ? (Array.isArray(streamField) ? streamField.includes("1") : streamField === "1")
         : existing.streamEnabled,
@@ -90,20 +94,37 @@ export async function handleSettingsAction(action, body, ctx = {}) {
 
   if (action === "save-context-memory") {
     const existing = await readSettings(ctx);
-    const characterId = String(field(body, "characterId") || "");
-    const characterMemories = { ...(existing.characterMemories || {}) };
-    if (characterId) {
-      const memory = field(body, "characterMemory");
-      if (memory) characterMemories[characterId] = memory;
-      else delete characterMemories[characterId];
-    }
+    const state = await readState(ctx);
+    const storySummary = field(body, "storySummary");
+    const characterId = String(field(body, "characterId") || "").trim();
+    const characterMemory = field(body, "characterMemory");
+
     await writeSettings({
       ...existing,
-      storySummary: field(body, "storySummary"),
       globalMemory: field(body, "globalMemory"),
-      characterMemories
+      // Keep old global fields for backward compatibility, but do not update
+      // storySummary / characterMemories here. Those belong to the active chat/room.
+      availableModels: existing.availableModels || []
     }, ctx);
-    return { type: "ok", text: "上下文记忆已保存。" };
+
+    const activeRoomId = state.activeMode === "group" || state.currentSession?.type === "room"
+      ? (state.activeRoomId || state.currentSession?.id || "")
+      : "";
+
+    if (activeRoomId) {
+      const room = await getRoom(activeRoomId, ctx);
+      if (!room) throw new Error("当前房间不存在，无法保存上下文概要。");
+      const contextMemory = buildContextMemoryPatch({ storySummary, characterId, characterMemory }, room.contextMemory);
+      await writeRoom({ ...room, contextMemory }, ctx);
+      return { type: "ok", text: "当前房间上下文概要已保存。" };
+    }
+
+    const chatId = field(body, "chatId") || state.activeChatId || "";
+    const chat = await getChat(chatId, ctx);
+    if (!chat || chat.mode === "group") throw new Error("当前聊天不存在，无法保存上下文概要。");
+    const contextMemory = buildContextMemoryPatch({ storySummary, characterId, characterMemory }, chat.contextMemory);
+    await writeChat({ ...chat, contextMemory }, ctx);
+    return { type: "ok", text: "当前聊天上下文概要已保存。" };
   }
 
   if (action === "save-user-profile") {

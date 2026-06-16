@@ -60,6 +60,33 @@ await writeState(state, ctx);
   assert.ok(system.includes("You are roleplaying as \"千咲\""), "roleplay header present");
 }
 
+
+{
+  const memoryCharacter = await createCharacter({
+    name: "概要角色",
+    prompt: "只根据给定上下文回复。"
+  }, ctx);
+  let memoryChat = await createChat(memoryCharacter, ctx);
+  memoryChat = {
+    ...memoryChat,
+    contextMemory: {
+      storySummary: "旧剧情已经压缩为：两人在雨夜抵达酒馆。",
+      characterMemories: { [memoryCharacter.id]: "用户曾救过她一次，她非常信任用户。" }
+    },
+    messages: []
+  };
+  for (let i = 1; i <= 8; i++) {
+    memoryChat = await appendMessage(memoryChat, i % 2 ? "user" : "assistant", `窗口消息${i}`, ctx);
+  }
+  const msgs = buildReplyMessages(memoryCharacter, memoryChat, { recentMessageLimit: 4, memoryLength: 9999 });
+  const system = msgs[0].content;
+  assert.ok(system.includes("雨夜抵达酒馆"), "chat-level story summary is injected into prompt");
+  assert.ok(system.includes("非常信任用户"), "chat-level character memory is injected into prompt");
+  assert.equal(msgs.slice(1).length, 4, "recentMessageLimit trims visible prompt history");
+  assert.ok(!msgs.some(m => m.content === "窗口消息1"), "old messages are cropped from prompt");
+  assert.ok(msgs.some(m => m.content === "窗口消息8"), "latest messages remain in prompt");
+}
+
 {
   // userIdentity empty — no section rendered
   const charNoIdentity = await createCharacter({

@@ -10,7 +10,6 @@ import { applyRegexRules } from "../lib/rules.js";
 import { selectSpeakerForRoomReply } from "../lib/group-chat.js";
 import {
   buildRoomReplyMessages,
-  buildRoomReplyMessagesFromHistory,
   advanceRoundRobin
 } from "./actions/room-actions.js";
 
@@ -121,9 +120,7 @@ function streamRoomReplyResponse(body, ctx = {}) {
         if (!character) throw new Error("Target speaker not found.");
 
         // Build prompt with System Rules
-        const promptMessages = isRegen
-          ? buildRoomReplyMessagesFromHistory(history, character, members, settings)
-          : buildRoomReplyMessages({ ...room, messages: history }, character, members, settings);
+        const promptMessages = buildRoomReplyMessages({ ...room, messages: history }, character, members, settings);
 
         send("context", {
           roomId: room.id,

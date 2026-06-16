@@ -14,6 +14,7 @@ import { buildDialogueRulesPrompt, applyRegexRules } from "../../lib/rules.js";
 import { formatGroupHistory } from "../../lib/group-chat.js";
 import { enrichMessage } from "../../lib/message-renderer.js";
 import { selectSpeakerForRoomReply } from "../../lib/group-chat.js";
+import { selectRecentMessages, settingsWithContextMemory } from "../../lib/context-memory.js";
 
 export const actions = new Set([
   "create-room",
@@ -385,7 +386,7 @@ export async function handleRoomAction(action, body, ctx = {}) {
 
     // Build history up to (but not including) the target message
     const historySlice = (room.messages || []).slice(0, target.index);
-    const promptMessages = buildRoomReplyMessagesFromHistory(historySlice, character, members, settings);
+    const promptMessages = buildRoomReplyMessages({ ...room, messages: historySlice }, character, members, settings);
 
     const rawReply = await callModelAPI(promptMessages, settings);
     const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
@@ -614,7 +615,7 @@ export async function handleRoomAction(action, body, ctx = {}) {
     if (!roomId) throw new Error("参数不完整：roomId。");
     const room = await getRoom(roomId, ctx);
     if (!room) throw new Error("房间不存在。");
-    const updated = await writeRoom({ ...room, messages: [] }, ctx);
+    const updated = await writeRoom({ ...room, messages: [], contextMemory: {} }, ctx);
     const nextState = { ...state, ...setSessionUpdate({ type: "room", id: updated.id }) };
     await writeState(nextState, ctx);
     const isAjax = field(body, "ajax") === "1";
@@ -649,7 +650,8 @@ export async function handleRoomAction(action, body, ctx = {}) {
     const settings = await readSettings(ctx);
     const members = await getRoomMembers(room, ctx);
     const messages = normalizeImportedRoomMessages(parsed?.messages || parsed?.room?.messages || [], members, settings);
-    const updated = await writeRoom({ ...room, messages }, ctx);
+    const importedContextMemory = parsed?.contextMemory || parsed?.room?.contextMemory || room.contextMemory || {};
+    const updated = await writeRoom({ ...room, messages, contextMemory: importedContextMemory }, ctx);
     const nextState = { ...state, ...setSessionUpdate({ type: "room", id: updated.id }) };
     await writeState(nextState, ctx);
     const isAjax = field(body, "ajax") === "1";
@@ -888,23 +890,25 @@ export async function advanceRoundRobin(room, ctx = {}) {
 // ── Room prompt building ──
 
 export function buildRoomReplyMessages(room, targetCharacter, members, settings = {}) {
-  return buildRoomReplyMessagesFromHistory(room?.messages || [], targetCharacter, members, settings);
+  const promptSettings = settingsWithContextMemory(settings, room?.contextMemory);
+  return buildRoomReplyMessagesFromHistory(room?.messages || [], targetCharacter, members, promptSettings);
 }
 
 export function buildRoomReplyMessagesFromHistory(history, targetCharacter, members, settings = {}) {
-  const historyText = formatGroupHistory(history, members, settings);
+  const promptSettings = settings;
+  const historyText = formatGroupHistory(selectRecentMessages(history, promptSettings), members, promptSettings);
   const memberLines = members.map((m) => `- ${m.name}`).join("\n");
 
   const systemParts = [
-    buildDialogueRulesPrompt(settings.dialogueRules),
+    buildDialogueRulesPrompt(promptSettings.dialogueRules),
     `你正在参与群聊房间"${targetCharacter.scenario || "群聊"}"。`,
     memberLines ? `房间成员\n${memberLines}` : "",
     `下一条回复必须由"${targetCharacter.name}"发言。只输出"${targetCharacter.name}"的回复正文，不要添加说话人前缀。`,
-    buildSystemPrompt(targetCharacter, settings)
+    buildSystemPrompt(targetCharacter, promptSettings)
   ].filter(Boolean);
 
-  if (settings.userPersona) {
-    systemParts.push(`用户设定\n名称: ${settings.userName || "用户"}\n基础设定: ${settings.userPersona}`);
+  if (promptSettings.userPersona) {
+    systemParts.push(`用户设定\n名称: ${promptSettings.userName || "用户"}\n基础设定: ${promptSettings.userPersona}`);
   }
 
   const prompt = [

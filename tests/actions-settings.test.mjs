@@ -5,7 +5,9 @@
 import assert from "node:assert/strict";
 import { createTestCtx, readJson } from "./helpers.mjs";
 import { handleAction, field } from "../routes/actions/index.js";
-import { ensureStore, paths, readSettings, writeSettings } from "../lib/store.js";
+import { ensureStore, paths, readSettings, writeSettings, writeState } from "../lib/store.js";
+import { createCharacter } from "../lib/characters.js";
+import { createChat, getChat } from "../lib/chats.js";
 
 // ── save-settings: omitted fields preserved ──
 
@@ -76,6 +78,34 @@ import { ensureStore, paths, readSettings, writeSettings } from "../lib/store.js
   assert.equal(settings.baseUrl, "https://api.new.com/", "baseUrl should update");
 
   console.log("  save-settings empty apiKey keeps existing: ok");
+}
+
+
+// ── save-context-memory: story summary is scoped to active chat ──
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "记忆角色", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  await writeState({ activeCharacterId: character.id, activeChatId: chat.id, activeMode: "single", currentSession: { type: "single", id: character.id } }, ctx);
+
+  await handleAction({
+    action: "save-context-memory",
+    storySummary: "当前聊天专属概要",
+    globalMemory: "全局世界规则",
+    characterId: character.id,
+    characterMemory: "当前聊天中的角色关系"
+  }, ctx);
+
+  const savedChat = await getChat(chat.id, ctx);
+  const settings = await readSettings(ctx);
+  assert.equal(savedChat.contextMemory.storySummary, "当前聊天专属概要");
+  assert.equal(savedChat.contextMemory.characterMemories[character.id], "当前聊天中的角色关系");
+  assert.equal(settings.globalMemory, "全局世界规则");
+  assert.equal(settings.storySummary, "", "story summary should not be stored globally");
+
+  console.log("  save-context-memory scopes summary to active chat: ok");
 }
 
 // ── save-user-profile ──
