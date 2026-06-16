@@ -1,8 +1,9 @@
-const { ensureStore, readSettings, writeSettings, readState } = await import("../../lib/store.js");
+const { ensureStore, readSettings, writeSettings, readState, resolveSession } = await import("../../lib/store.js");
 const { field, hasField } = await import("./utils.js");
-const { getChat, writeChat } = await import("../../lib/chats.js");
-const { getRoom, writeRoom } = await import("../../lib/rooms.js");
-const { buildContextMemoryPatch } = await import("../../lib/context-memory.js");
+const { getChat, writeChat, listChatsForCharacter } = await import("../../lib/chats.js");
+const { getRoom, writeRoom, getRoomMembers } = await import("../../lib/rooms.js");
+const { buildContextMemoryPatch, normalizeContextMemory, recentMessageLimit } = await import("../../lib/context-memory.js");
+const { callModelAPI } = await import("../../lib/reply-service.js");
 
 export const actions = new Set([
   "save-settings",
@@ -10,8 +11,80 @@ export const actions = new Set([
   "save-url-key",
   "test-model",
   "refresh-models",
-  "save-context-memory"
+  "save-context-memory",
+  "summarize-context"
 ]);
+
+function isNarration(message = {}) {
+  return message.kind === "narration" || message.messageKind === "narration" || message.speakerId === "__narration";
+}
+
+function summarizeCandidateMessages(messages = [], settings = {}) {
+  const limit = recentMessageLimit(settings);
+  const splitIndex = Math.max(0, messages.length - limit);
+  const oldMessages = messages.slice(0, splitIndex).filter((message) =>
+    message && message.content && !message.error && (message.role === "user" || message.role === "assistant")
+  );
+  return { oldMessages, recentLimit: limit, totalMessages: messages.length };
+}
+
+function formatMessageForSummary(message = {}, index, nameMap = {}, settings = {}) {
+  const narration = isNarration(message);
+  const speakerName = narration
+    ? "旁白（高优先级事实）"
+    : (message.speakerName || nameMap[message.speakerId] || (message.role === "assistant" ? "AI角色" : (settings.userName || "用户")));
+  const role = narration ? "narration" : (message.role || "message");
+  const time = message.createdAt ? ` @ ${message.createdAt}` : "";
+  return `#${index + 1} [${role}] ${speakerName}${time}\n${String(message.content || "").trim()}`;
+}
+
+function buildSummaryPrompt({ existingSummary, oldMessages, nameMap, settings, scopeLabel }) {
+  const history = oldMessages.map((message, index) => formatMessageForSummary(message, index, nameMap, settings)).join("\n\n---\n\n");
+  return [
+    `你是 Hana Tavern 的故事上下文压缩器。请为${scopeLabel}生成可继续注入 prompt 的故事概要。`,
+    "任务：把待压缩旧消息与旧 storySummary 合并为一个新的 storySummary。",
+    "要求：",
+    "- 输出简洁但信息密度高的故事概要。",
+    "- 保留关键剧情、人物关系变化、地点/时间变化、重要承诺、冲突、秘密、伏笔。",
+    "- 旁白消息是高优先级事实，必须优先保留，不要当作普通闲聊忽略。",
+    "- 不要生成聊天气泡格式，不要添加角色名冒号对话。",
+    "- 不要写“以下是总结”“故事概要如下”等开场废话。",
+    "- 不要编造旧消息中没有出现的新设定。",
+    "",
+    "旧 storySummary：",
+    String(existingSummary || "").trim() || "（无）",
+    "",
+    "待压缩旧消息：",
+    history
+  ].join("\n");
+}
+
+async function resolveSingleChatForSummary(body, state, session, ctx) {
+  const requestedChatId = String(field(body, "chatId") || state.activeChatId || "").trim();
+  let chat = requestedChatId ? await getChat(requestedChatId, ctx) : null;
+  if (!chat && session?.id) {
+    chat = (await listChatsForCharacter(session.id, ctx))[0] || null;
+  }
+  if (!chat || chat.mode === "group") throw new Error("当前聊天不存在，无法生成上下文概要。");
+  if (session?.id && chat.characterId && String(chat.characterId) !== String(session.id)) {
+    throw new Error("当前聊天与 currentSession 不一致，无法生成上下文概要。");
+  }
+  return chat;
+}
+
+async function summarizeMessages({ existingSummary, oldMessages, nameMap, settings, scopeLabel }) {
+  const messages = [
+    {
+      role: "system",
+      content: "你只负责压缩 Hana Tavern 聊天上下文，输出可直接保存的 storySummary 正文。"
+    },
+    {
+      role: "user",
+      content: buildSummaryPrompt({ existingSummary, oldMessages, nameMap, settings, scopeLabel })
+    }
+  ];
+  return callModelAPI(messages, settings);
+}
 
 export async function handleSettingsAction(action, body, ctx = {}) {
   await ensureStore(ctx);
@@ -125,6 +198,67 @@ export async function handleSettingsAction(action, body, ctx = {}) {
     const contextMemory = buildContextMemoryPatch({ storySummary, characterId, characterMemory }, chat.contextMemory);
     await writeChat({ ...chat, contextMemory }, ctx);
     return { type: "ok", text: "当前聊天上下文概要已保存。" };
+  }
+
+
+  if (action === "summarize-context") {
+    const settings = await readSettings(ctx);
+    const state = await readState(ctx);
+    const session = state.currentSession || resolveSession(state);
+    if (!session?.type || !session.id) throw new Error("当前会话不存在，无法生成上下文概要。");
+
+    if (session.type === "room") {
+      const room = await getRoom(session.id, ctx);
+      if (!room) throw new Error("当前房间不存在，无法生成上下文概要。");
+      const contextMemory = normalizeContextMemory(room.contextMemory);
+      const { oldMessages, recentLimit, totalMessages } = summarizeCandidateMessages(room.messages || [], settings);
+      if (!oldMessages.length) {
+        return {
+          type: "ajax-ok",
+          data: {
+            storySummary: contextMemory.storySummary || "",
+            skipped: true,
+            reason: totalMessages <= recentLimit ? "当前房间消息数量未超过最近消息窗口，无需压缩。" : "没有可压缩的旧房间消息。"
+          }
+        };
+      }
+      const members = await getRoomMembers(room, ctx);
+      const nameMap = Object.fromEntries((members || []).map((member) => [member.id, member.name]));
+      const storySummary = await summarizeMessages({
+        existingSummary: contextMemory.storySummary,
+        oldMessages,
+        nameMap,
+        settings,
+        scopeLabel: `房间“${room.name || room.title || "群聊房间"}”`
+      });
+      return { type: "ajax-ok", data: { storySummary } };
+    }
+
+    if (session.type === "single") {
+      const chat = await resolveSingleChatForSummary(body, state, session, ctx);
+      const contextMemory = normalizeContextMemory(chat.contextMemory);
+      const { oldMessages, recentLimit, totalMessages } = summarizeCandidateMessages(chat.messages || [], settings);
+      if (!oldMessages.length) {
+        return {
+          type: "ajax-ok",
+          data: {
+            storySummary: contextMemory.storySummary || "",
+            skipped: true,
+            reason: totalMessages <= recentLimit ? "当前聊天消息数量未超过最近消息窗口，无需压缩。" : "没有可压缩的旧聊天消息。"
+          }
+        };
+      }
+      const storySummary = await summarizeMessages({
+        existingSummary: contextMemory.storySummary,
+        oldMessages,
+        nameMap: {},
+        settings,
+        scopeLabel: `单聊“${chat.title || chat.characterName || "当前聊天"}”`
+      });
+      return { type: "ajax-ok", data: { storySummary } };
+    }
+
+    throw new Error("未知会话类型，无法生成上下文概要。");
   }
 
   if (action === "save-user-profile") {

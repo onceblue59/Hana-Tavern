@@ -706,6 +706,7 @@
       body = '<form class="modal-form context-memory-form" data-save-context-memory>' +
         '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">' +
         '<label>故事概要<textarea name="storySummary" placeholder="保存到当前聊天/房间，用于压缩当前主线、时间线、核心事件。">' + h(currentStorySummary()) + '</textarea></label>' +
+        '<div class="context-summary-tools"><button type="button" class="button" data-summarize-context>AI 生成概要 / 更新概要</button><span class="context-summary-status" data-context-summary-status></span></div>' +
         '<label>全局长效记忆<textarea name="globalMemory" placeholder="保存到全局设置，用于固定宏观设定、世界观、长期规则。">' + h(ms.globalMemory || "") + '</textarea></label>' +
         '<input type="hidden" name="characterId" value="' + attr(charId) + '">' +
         (charId ? '<label>当前角色关系 / 好感度 / 核心共同经历' + (ctxChar && ctxChar.name ? '<span class="field-hint">' + h(ctxChar.name) + '</span>' : '') + '<textarea name="characterMemory" placeholder="保存到当前聊天/房间，只注入给该角色。">' + h(currentCharacterMemory()) + '</textarea></label>' : '<div class="empty slim">选择单聊角色或房间发言人后，可以补充角色专属记忆。</div>') +
@@ -1182,6 +1183,25 @@
 
     ;(function(){
       var f = app.querySelector("[data-save-context-memory]");
+      var summarizeBtn = app.querySelector("[data-summarize-context]");
+      if (summarizeBtn && f) summarizeBtn.addEventListener("click", function(e){
+        e.preventDefault();
+        if (ui.busy) return;
+        var status = app.querySelector("[data-context-summary-status]");
+        var originalText = summarizeBtn.textContent;
+        summarizeBtn.textContent = "生成中…";
+        summarizeBtn.disabled = true;
+        if (status) status.textContent = "正在压缩旧消息";
+        run(async function(){
+          var data = await pageAction("summarize-context", new FormData(f));
+          mergeActionState(data);
+          var payload = (data && data.actionData) || {};
+          var target = f.querySelector('textarea[name="storySummary"]');
+          if (target && typeof payload.storySummary === "string") target.value = payload.storySummary;
+          if (status) status.textContent = payload.skipped ? (payload.reason || "没有需要压缩的旧消息。") : "已填入概要，可继续手动微调后保存。";
+          summarizeBtn.textContent = originalText;
+        });
+      });
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-context-memory", fd)); ui.modal = null; await reload(); }); });
     })();
     app.querySelectorAll("[data-select-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("select-chat", { chatId: btn.dataset.selectChatHistory })); ui.modal = null; ui.tab = "single"; await reload(); }); }); });

@@ -468,6 +468,9 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
 .modal-card-chat-history { width: min(760px, calc(100vw - 32px)); }
 .modal-card-context-memory { width: min(720px, calc(100vw - 32px)); }
 .context-memory-form textarea { min-height: 112px; }
+.context-summary-tools { display: flex; align-items: center; gap: 10px; margin-top: -4px; }
+.context-summary-tools .button { width: auto; }
+.context-summary-status { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .chat-history-modal { display: grid; gap: 12px; }
 .history-list { display: grid; gap: 8px; max-height: 52vh; overflow: auto; padding-right: 2px; }
 .history-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.025); color: var(--text); }
