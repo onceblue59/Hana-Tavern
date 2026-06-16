@@ -113,6 +113,18 @@
     var ids = (room && room.memberIds) || [];
     return (boot.characters || []).filter(function(ch){ return ids.indexOf(ch.id) !== -1; });
   }
+  function roomMemberById(id) {
+    return byId(boot.roomMembers || [], id);
+  }
+  function roomSpeakableMembers() {
+    var room = boot.activeRoom || {};
+    var memberIds = new Set(((room.memberIds || [])).map(String));
+    var mutedIds = new Set(((room.mutedMemberIds || [])).map(String));
+    return (boot.roomMembers || []).filter(function(member){
+      var id = String(member && member.id || "");
+      return id && memberIds.has(id) && !mutedIds.has(id);
+    });
+  }
   function roomListTitle(room) {
     var members = roomMembersForRoom(room);
     var fullNames = members.map(function(m) { return m.name; }).filter(Boolean).join("、");
@@ -554,7 +566,7 @@
     function row(kind, member) {
       var isCurrent = kind === "current";
       var icon = isCurrent ? '⚡' : '⏳';
-      var label = isCurrent ? '正在发言...' : '下一位';
+      var label = isCurrent ? '正在发言' : '下一位';
       var missing = !member;
       var name = missing ? '未指定' : (member.name || '成员');
       var muted = member && mutedIds.has(String(member.id));
@@ -745,8 +757,33 @@
       var data = await pageAction("send-room-message", { message: text });
       ui.roomDraft = "";
       mergeActionState(data); render(); scrollDown(true);
-      if (boot.settings && boot.settings.streamEnabled !== false) await streamRoom(false, {}); else await generateRoom(false, {});
+      await runRoomReplyPlan(false, {});
     });
+  }
+  function roomReplyPlan(extra) {
+    extra = extra || {};
+    if (extra.targetSpeakerId) return [extra];
+    var room = boot.activeRoom || {};
+    var mode = room.mode || "free";
+    if (mode === "called") return [{}];
+    var speakers = roomSpeakableMembers();
+    if (!speakers.length) return [];
+    if (mode === "free") {
+      return speakers.map(function(member){ return { targetSpeakerId: member.id }; });
+    }
+    if (mode === "round_robin") {
+      return speakers.map(function(){ return {}; });
+    }
+    return [{}];
+  }
+  async function runRoomReplyPlan(force, extra) {
+    var plan = roomReplyPlan(extra);
+    for (var i = 0; i < plan.length; i++) {
+      var payload = Object.assign({}, plan[i]);
+      if (boot.settings && boot.settings.streamEnabled !== false) await streamRoom(force, payload);
+      else await generateRoom(force, payload);
+      force = false;
+    }
   }
   async function generateRoom(force, extra) {
     extra = extra || {};
@@ -755,8 +792,8 @@
   }
   async function streamRoom(force, extra) {
     extra = extra || {};
-    var current = roomCurrentSpeaker();
-    var pending = { id: "pending-room-" + Date.now(), role: "assistant", speakerId: (current && current.id) || (boot.activeRoom && boot.activeRoom.currentSpeakerId) || "", speakerName: current && current.name || "角色", content: "", displayContent: "", status: "pending" };
+    var current = extra.targetSpeakerId ? roomMemberById(extra.targetSpeakerId) : roomCurrentSpeaker();
+    var pending = { id: "pending-room-" + Date.now(), role: "assistant", speakerId: (current && current.id) || extra.targetSpeakerId || (boot.activeRoom && boot.activeRoom.currentSpeakerId) || "", speakerName: current && current.name || "角色", content: "", displayContent: "", status: "pending" };
     appendLocalMessage(pending, "room"); render();
     var accumulated = "";
     await readSse("generate-room-reply-stream", Object.assign({ forceContinue: force ? "1" : "" }, extra), function(event, data){
@@ -858,7 +895,7 @@
       if (f) { f.addEventListener("submit", function(e){ e.preventDefault(); sendRoom(e.currentTarget); }); bindEnterToSend(f); }
     })();
     var cont = app.querySelector("[data-room-continue]");
-    if (cont) cont.addEventListener("click", function(){ run(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamRoom(true, {}); else await generateRoom(true, {}); }); });
+    if (cont) cont.addEventListener("click", function(){ run(async function(){ await runRoomReplyPlan(true, {}); }); });
 
     app.querySelectorAll("[data-select-character]").forEach(function(btn){
       btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); run(async function(){ mergeActionState(await pageAction("select-character", { characterId: btn.dataset.selectCharacter })); ui.tab = "single"; ui.inspector = "character"; ui.characterDetailOpen = false; ui.charMenu = false; render(); }); });
@@ -1000,14 +1037,33 @@
     }); });
     app.querySelectorAll("[data-set-current]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setCurrent })); render(); }); }); });
     app.querySelectorAll("[data-set-next]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-next-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setNext })); render(); }); }); });
-    app.querySelectorAll("[data-force-speaker]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.forceSpeaker })); if (boot.settings && boot.settings.streamEnabled !== false) await streamRoom(true, { targetSpeakerId: btn.dataset.forceSpeaker }); else await generateRoom(true, { targetSpeakerId: btn.dataset.forceSpeaker }); }); }); });
+    app.querySelectorAll("[data-force-speaker]").forEach(function(btn){ btn.addEventListener("click", function(){ var speakerId = btn.dataset.forceSpeaker; run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: speakerId })); await runRoomReplyPlan(true, { targetSpeakerId: speakerId }); }); }); });
     app.querySelectorAll("[data-set-room-mode]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("update-room-mode", { roomId: boot.activeRoom && boot.activeRoom.id, mode: btn.dataset.setRoomMode })); render(); }); }); });
     ;(function(){
       var f = app.querySelector("[data-add-member]");
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("add-room-member", fd)); ui.roomAddOpen = false; ui.roomManageOpen = true; render(); }); });
     })();
     app.querySelectorAll("[data-remove-member]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("remove-room-member", { roomId: boot.activeRoom && boot.activeRoom.id, characterId: btn.dataset.removeMember })); ui.roomManageOpen = true; ui.roomRemoveMode = true; render(); }); }); });
-    app.querySelectorAll("[data-toggle-mute-member]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("toggle-room-member-muted", { roomId: boot.activeRoom && boot.activeRoom.id, characterId: btn.dataset.toggleMuteMember })); render(); }); }); });
+    app.querySelectorAll("[data-toggle-mute-member]").forEach(function(btn){ btn.addEventListener("click", function(){
+      var roomId = boot.activeRoom && boot.activeRoom.id;
+      var characterId = btn.dataset.toggleMuteMember;
+      if (!roomId || !characterId) return;
+      run(async function(){
+        var previousMuted = ((boot.activeRoom && boot.activeRoom.mutedMemberIds) || []).slice();
+        var muted = new Set(previousMuted.map(String));
+        if (muted.has(String(characterId))) muted.delete(String(characterId));
+        else muted.add(String(characterId));
+        if (boot.activeRoom) boot.activeRoom.mutedMemberIds = Array.from(muted);
+        render();
+        try {
+          mergeActionState(await pageAction("toggle-room-member-muted", { roomId: roomId, characterId: characterId }));
+        } catch (error) {
+          if (boot.activeRoom && boot.activeRoom.id === roomId) boot.activeRoom.mutedMemberIds = previousMuted;
+          throw error;
+        }
+        render();
+      });
+    }); });
 
     app.querySelectorAll("[data-delete-msg]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); run(async function(){ mergeActionState(await pageAction("delete-message", {
   chatId: btn.dataset.chatId || "",

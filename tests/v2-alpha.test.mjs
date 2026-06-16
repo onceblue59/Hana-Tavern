@@ -241,10 +241,33 @@ async function text(res) {
   console.log("  V2 runtime legacy-api import boundary: ok");
 }
 
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+  assert.ok(js.includes("function roomSpeakableMembers()"), "room reply plan filters muted members on the client");
+  assert.ok(js.includes("function roomReplyPlan(extra)"), "room reply plan exists");
+  assert.ok(js.includes("return speakers.map(function(member){ return { targetSpeakerId: member.id }; });"), "free mode targets every unmuted member once");
+  assert.ok(js.includes("return speakers.map(function(){ return {}; });"), "round_robin mode runs one generation per unmuted member");
+  assert.ok(js.includes("await runRoomReplyPlan(false, {});"), "room composer runs the full room reply plan after user send");
+  assert.ok(js.includes("extra.targetSpeakerId ? roomMemberById(extra.targetSpeakerId) : roomCurrentSpeaker()"), "stream pending bubble uses explicit room target speaker");
+  console.log("  Room free/round reply loop guard: ok");
+}
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+  assert.ok(js.includes('var roomId = boot.activeRoom && boot.activeRoom.id;'), "mute handler captures active room id before async work");
+  assert.ok(js.includes('var characterId = btn.dataset.toggleMuteMember;'), "mute handler captures character id before async work");
+  assert.ok(js.includes('boot.activeRoom.mutedMemberIds = Array.from(muted);'), "mute handler applies immediate local muted UI state");
+  assert.ok(js.includes('pageAction("toggle-room-member-muted"'), "mute handler still persists through POST /page action");
+  console.log("  Room mute client handler guard: ok");
+}
+
 {
   const css = await fs.readFile(path.join(pluginDir, "assets", "v2-style.css"), "utf8");
   assert.ok(css.includes(".member-control-btn.mute.active .mic-icon::after"), "muted microphone icon uses CSS red slash overlay");
   assert.ok(css.includes(".mic-icon::after"), "mic-icon CSS class used for mute overlay");
+  assert.ok(css.includes(".center-chat.single-chat, .center-chat.room-chat"), "room chat header uses single chat header row height");
+  assert.ok(css.includes(".single-chat .chat-header, .room-chat .chat-header"), "room chat header element uses single chat header height");
   console.log("  Room composer mute icon CSS slash guard: ok");
 }
 
