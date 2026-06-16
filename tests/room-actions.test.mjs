@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { createTestCtx, withMockFetch, withTempSettings } from "./helpers.mjs";
 import { handleAction } from "../routes/actions/index.js";
+import { buildRoomReplyMessages } from "../routes/actions/room-actions.js";
 import { ensureStore, readState, writeState, writeSettings, readSettings, setSessionUpdate } from "../lib/store.js";
 import { createCharacter } from "../lib/characters.js";
-import { getRoom, appendRoomMessage } from "../lib/rooms.js";
+import { getRoom, appendRoomMessage, writeRoom } from "../lib/rooms.js";
 
 async function setupRoom(ctx) {
   const charA = await createCharacter({ name: "爱丽丝", prompt: "爱丽丝" }, ctx);
@@ -328,6 +329,54 @@ async function testGenerateRoomReplyRejectsNoCurrentSpeaker() {
     assert.ok(e.message.includes("未选择当前发言人"), e.message);
   }
   console.log("  generate-room-reply rejects no currentSpeaker: ok");
+}
+
+async function testBuildRoomReplyMessagesUsesRoomContextAndRecentWindow() {
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const { room, charA, charB, charC } = await setupRoom(ctx);
+
+  let current = await writeRoom({
+    ...(await getRoom(room.id, ctx)),
+    name: "黑猫酒馆",
+    contextMemory: {
+      storySummary: "旧房间概要：众人在酒馆发现密信。",
+      characterMemories: {
+        [charB.id]: "鲍勃已经答应替用户保守秘密。"
+      }
+    }
+  }, ctx);
+
+  for (let i = 1; i <= 8; i += 1) {
+    current = (await appendRoomMessage(
+      current,
+      i % 2 ? "user" : "assistant",
+      `房间窗口消息${i}`,
+      ctx,
+      i % 2
+        ? { speakerId: "__user", speakerName: "星殇" }
+        : { speakerId: charA.id, speakerName: charA.name }
+    )).room;
+  }
+
+  const messages = buildRoomReplyMessages(current, charB, [charA, charB, charC], {
+    recentMessageLimit: 4,
+    memoryLength: 9999,
+    globalMemory: "全局长效记忆：默认保持中文沉浸式叙事。"
+  });
+
+  const system = messages[0].content;
+  const history = messages[1].content;
+
+  assert.ok(system.includes('群聊房间"黑猫酒馆"'), "room prompt should use the real room name");
+  assert.ok(system.includes("众人在酒馆发现密信"), "room storySummary should be injected");
+  assert.ok(system.includes("默认保持中文沉浸式叙事"), "settings.globalMemory should be injected");
+  assert.ok(system.includes("鲍勃已经答应替用户保守秘密"), "room characterMemory for target speaker should be injected");
+  assert.ok(!history.includes("房间窗口消息1"), "old room messages should be cropped from prompt history");
+  assert.ok(!history.includes("房间窗口消息4"), "messages before recentMessageLimit should be cropped");
+  assert.ok(history.includes("房间窗口消息5"), "recent window should keep the oldest retained message");
+  assert.ok(history.includes("房间窗口消息8"), "recent window should keep the latest message");
+  console.log("  buildRoomReplyMessages uses room context + recent window: ok");
 }
 
 // ── Round-robin speaker advancement ──
@@ -966,6 +1015,7 @@ const tests = [
   testSendRoomMessageRejectsNonMemberSpeaker,
   testGenerateRoomReplyUsesCurrentSpeaker,
   testGenerateRoomReplyRejectsNoCurrentSpeaker,
+  testBuildRoomReplyMessagesUsesRoomContextAndRecentWindow,
   testRRValidOldNextAdvances,
   testRROldNextEmptyFallsBack,
   testRROldNextInvalidFallsBack,

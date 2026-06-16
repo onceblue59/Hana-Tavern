@@ -891,17 +891,19 @@ export async function advanceRoundRobin(room, ctx = {}) {
 
 export function buildRoomReplyMessages(room, targetCharacter, members, settings = {}) {
   const promptSettings = settingsWithContextMemory(settings, room?.contextMemory);
-  return buildRoomReplyMessagesFromHistory(room?.messages || [], targetCharacter, members, promptSettings);
+  const roomName = String(room?.name || room?.title || room?.characterName || "").trim();
+  return buildRoomReplyMessagesFromHistory(room?.messages || [], targetCharacter, members, promptSettings, { roomName });
 }
 
-export function buildRoomReplyMessagesFromHistory(history, targetCharacter, members, settings = {}) {
+export function buildRoomReplyMessagesFromHistory(history, targetCharacter, members, settings = {}, options = {}) {
   const promptSettings = settings;
   const historyText = formatGroupHistory(selectRecentMessages(history, promptSettings), members, promptSettings);
   const memberLines = members.map((m) => `- ${m.name}`).join("\n");
+  const roomName = String(options.roomName || targetCharacter.scenario || "群聊").trim() || "群聊";
 
   const systemParts = [
     buildDialogueRulesPrompt(promptSettings.dialogueRules),
-    `你正在参与群聊房间"${targetCharacter.scenario || "群聊"}"。`,
+    `你正在参与群聊房间"${roomName}"。`,
     memberLines ? `房间成员\n${memberLines}` : "",
     `下一条回复必须由"${targetCharacter.name}"发言。只输出"${targetCharacter.name}"的回复正文，不要添加说话人前缀。`,
     buildSystemPrompt(targetCharacter, promptSettings)
