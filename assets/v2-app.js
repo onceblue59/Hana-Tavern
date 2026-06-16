@@ -500,7 +500,8 @@
       '<label>🌡️ 温度<input name="temperature" type="number" step="0.01" value="' + attr(s.temperature || 0.85) + '"></label>' +
       '<div class="two-col"><label>🎯 Top P<input name="topP" type="number" step="0.01" value="' + attr(s.topP || 0.9) + '"></label><label>🚫 频率惩罚<input name="frequencyPenalty" type="number" step="0.01" value="' + attr(s.frequencyPenalty || 0.2) + '"></label></div>' +
       '<div class="two-col"><label>⌁ 单次最大字数<input name="maxTokens" type="number" value="' + attr(s.maxTokens || 900) + '"></label><label>🧠 记忆长度<input name="memoryLength" type="number" value="' + attr(s.memoryLength || 4096) + '"></label></div>' +
-      '<label>🪟 最近消息窗口<input name="recentMessageLimit" type="number" min="4" max="80" value="' + attr(s.recentMessageLimit || 20) + '"></label>' +
+      '<div class="two-col"><label>🪟 最近消息窗口<input name="recentMessageLimit" type="number" min="4" max="80" value="' + attr(s.recentMessageLimit || 20) + '"></label><label>🪄 自动概要阈值<input name="autoSummaryMessageThreshold" type="number" min="0" max="2000" value="' + attr(s.autoSummaryMessageThreshold == null ? 200 : s.autoSummaryMessageThreshold) + '"></label></div>' +
+      '<p class="field-note">自动概要阈值为 0 时关闭；达到阈值后只压缩较早历史，最近消息窗口仍保留原文。</p>' +
       '<div class="two-col"><label>字号<input name="chatFontSize" type="number" value="' + attr(s.chatFontSize || 16) + '"></label><label>字体<select name="chatFontFamily"><option value="sans"' + (s.chatFontFamily !== 'serif' ? ' selected' : '') + '>衬线体</option><option value="serif"' + (s.chatFontFamily === 'serif' ? ' selected' : '') + '>宋体/衬线</option></select></label></div>' +
       renderStreamSwitch(s) +
       '<label>显示密度<select name="uiDensity"><option value="auto"' + (s.uiDensity === 'auto' || !s.uiDensity ? ' selected' : '') + '>自动</option><option value="compact"' + (s.uiDensity === 'compact' ? ' selected' : '') + '>紧凑</option><option value="normal"' + (s.uiDensity === 'normal' ? ' selected' : '') + '>标准</option><option value="comfortable"' + (s.uiDensity === 'comfortable' ? ' selected' : '') + '>舒适</option></select></label>' +
@@ -1193,13 +1194,17 @@
         summarizeBtn.disabled = true;
         if (status) status.textContent = "正在压缩旧消息";
         run(async function(){
-          var data = await pageAction("summarize-context", new FormData(f));
-          mergeActionState(data);
-          var payload = (data && data.actionData) || {};
-          var target = f.querySelector('textarea[name="storySummary"]');
-          if (target && typeof payload.storySummary === "string") target.value = payload.storySummary;
-          if (status) status.textContent = payload.skipped ? (payload.reason || "没有需要压缩的旧消息。") : "已填入概要，可继续手动微调后保存。";
-          summarizeBtn.textContent = originalText;
+          try {
+            var data = await pageAction("summarize-context", new FormData(f));
+            mergeActionState(data);
+            var payload = (data && data.actionData) || {};
+            var target = f.querySelector('textarea[name="storySummary"]');
+            if (target && typeof payload.storySummary === "string") target.value = payload.storySummary;
+            if (status) status.textContent = payload.skipped ? (payload.reason || "没有需要压缩的旧消息。") : "已填入概要，可继续手动微调后保存。";
+          } finally {
+            summarizeBtn.textContent = originalText;
+            summarizeBtn.disabled = false;
+          }
         });
       });
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-context-memory", fd)); ui.modal = null; await reload(); }); });

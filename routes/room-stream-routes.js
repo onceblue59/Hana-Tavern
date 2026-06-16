@@ -46,6 +46,17 @@ function renderContextFor(room, members, settings, activeSpeakerId) {
   });
 }
 
+
+function queueAutoSummaryRoom(room, members, settings, ctx) {
+  import("../lib/context-summary.js")
+    .then(({ runAutoSummaryInBackground, maybeAutoSummarizeRoom }) => {
+      runAutoSummaryInBackground(() => maybeAutoSummarizeRoom(room, members, settings, ctx));
+    })
+    .catch((error) => {
+      console.warn("[hana] auto summary helper unavailable:", error?.message || String(error));
+    });
+}
+
 // ── Main room stream handler ──
 
 function streamRoomReplyResponse(body, ctx = {}) {
@@ -164,6 +175,7 @@ function streamRoomReplyResponse(body, ctx = {}) {
           finalRoom = persistedRoom;
         } else {
           finalRoom = await advanceRoundRobin(persistedRoom, ctx);
+          queueAutoSummaryRoom(finalRoom, members, settings, ctx);
         }
 
         // 更新 state.nextSpeakerId

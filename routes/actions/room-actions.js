@@ -48,6 +48,17 @@ function parseMemberIds(body) {
   return [...new Set(text.split(/[,，\s]+/).filter(Boolean))];
 }
 
+
+function queueAutoSummaryRoom(room, members, settings, ctx) {
+  import("../../lib/context-summary.js")
+    .then(({ runAutoSummaryInBackground, maybeAutoSummarizeRoom }) => {
+      runAutoSummaryInBackground(() => maybeAutoSummarizeRoom(room, members, settings, ctx));
+    })
+    .catch((error) => {
+      console.warn("[hana] auto summary helper unavailable:", error?.message || String(error));
+    });
+}
+
 function renderContextForRoom(room, members, settings = {}, state = {}, extra = {}) {
   return createRenderContext({
     session: { type: "room", id: room.id },
@@ -333,6 +344,7 @@ export async function handleRoomAction(action, body, ctx = {}) {
     // ── Round-robin speaker advancement ──
     // 通过共享 helper 推进，流式/非流式保持一致。
     const advancedRoom = await advanceRoundRobin(updated, ctx);
+    queueAutoSummaryRoom(advancedRoom, members, settings, ctx);
 
     const nextState = {
       ...state,

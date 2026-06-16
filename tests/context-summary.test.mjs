@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { createTestCtx, withMockFetch } from "./helpers.mjs";
+import { ensureStore, writeSettings, readSettings } from "../lib/store.js";
+import { createCharacter } from "../lib/characters.js";
+import { createChat, getChat, writeChat } from "../lib/chats.js";
+import { createRoom, getRoomMembers, getRoom, writeRoom } from "../lib/rooms.js";
+import { autoSummaryPlan, maybeAutoSummarizeChat, maybeAutoSummarizeRoom } from "../lib/context-summary.js";
+
+function makeMessages(count, prefix = "消息") {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `m${index + 1}`,
+    role: index % 2 ? "assistant" : "user",
+    content: `${prefix}${index + 1}`,
+    speakerId: index % 2 ? "char-a" : "__user",
+    speakerName: index % 2 ? "角色A" : "你"
+  }));
+}
+
+// ── autoSummaryPlan: first run triggers at threshold and excludes recent window ──
+{
+  const settings = { recentMessageLimit: 4, autoSummaryMessageThreshold: 20 };
+  const plan = autoSummaryPlan(makeMessages(20), {}, settings);
+  assert.equal(plan.shouldSummarize, true);
+  assert.equal(plan.splitIndex, 16, "recent window should be excluded");
+  assert.equal(plan.oldMessages.length, 16);
+  assert.equal(plan.oldMessages.at(-1).content, "消息16");
+  console.log("  autoSummaryPlan first threshold: ok");
+}
+
+// ── autoSummaryPlan: after previous summary waits for a new threshold batch ──
+{
+  const settings = { recentMessageLimit: 4, autoSummaryMessageThreshold: 20 };
+  const plan = autoSummaryPlan(makeMessages(35), { summarizedMessageCount: 16, storySummary: "已有概要" }, settings);
+  assert.equal(plan.shouldSummarize, false);
+  assert.equal(plan.reason, "below-threshold");
+
+  const plan2 = autoSummaryPlan(makeMessages(40), { summarizedMessageCount: 16, storySummary: "已有概要" }, settings);
+  assert.equal(plan2.shouldSummarize, true);
+  assert.equal(plan2.startIndex, 16);
+  assert.equal(plan2.splitIndex, 36);
+  assert.equal(plan2.oldMessages[0].content, "消息17");
+  assert.equal(plan2.oldMessages.at(-1).content, "消息36");
+  console.log("  autoSummaryPlan incremental threshold: ok");
+}
+
+// ── maybeAutoSummarizeChat: writes summary metadata, keeps full history ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "自动概要角色", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4,
+    autoSummaryMessageThreshold: 20
+  }, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "旧概要：角色和用户在酒馆。" },
+    messages: makeMessages(20, "单聊旧消息")
+  }, ctx);
+  const current = await getChat(chat.id, ctx);
+
+  await withMockFetch(async (url, options) => {
+    assert.equal(String(url), "https://api.test/v1/chat/completions");
+    const payload = JSON.parse(options.body);
+    const prompt = payload.messages[1].content;
+    assert.ok(prompt.includes("旧概要：角色和用户在酒馆。"));
+    assert.ok(prompt.includes("单聊旧消息1"));
+    assert.ok(prompt.includes("单聊旧消息16"));
+    assert.ok(!prompt.includes("单聊旧消息17"), "recent messages must not be compressed");
+    return new Response(JSON.stringify({ choices: [{ message: { content: "自动概要：已压缩到第16条。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await maybeAutoSummarizeChat(current, settings, ctx);
+    assert.equal(result.skipped, false);
+  });
+
+  const saved = await getChat(chat.id, ctx);
+  assert.equal(saved.contextMemory.storySummary, "自动概要：已压缩到第16条。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 16);
+  assert.equal(saved.messages.length, 20, "auto summary must not delete history");
+  console.log("  maybeAutoSummarizeChat writes scoped summary: ok");
+}
+
+// ── maybeAutoSummarizeRoom: uses room scoped memory and member names ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const charA = await createCharacter({ name: "琉璃川", prompt: "测试" }, ctx);
+  const charB = await createCharacter({ name: "莫宁", prompt: "测试" }, ctx);
+  const room = await createRoom({ title: "黑猫酒馆", memberIds: [charA.id, charB.id] }, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4,
+    autoSummaryMessageThreshold: 20,
+    userName: "星殇"
+  }, ctx);
+  await writeRoom({
+    ...room,
+    contextMemory: { storySummary: "旧房间概要：众人在黑猫酒馆。" },
+    messages: makeMessages(20, "房间旧消息").map((msg, index) => ({
+      ...msg,
+      speakerId: index % 2 ? charA.id : "__user",
+      speakerName: index % 2 ? "琉璃川" : "星殇"
+    }))
+  }, ctx);
+  const current = await getRoom(room.id, ctx);
+  const members = await getRoomMembers(current, ctx);
+
+  await withMockFetch(async (url, options) => {
+    const payload = JSON.parse(options.body);
+    const prompt = payload.messages[1].content;
+    assert.ok(prompt.includes("房间“黑猫酒馆”"));
+    assert.ok(prompt.includes("旧房间概要：众人在黑猫酒馆。"));
+    assert.ok(prompt.includes("琉璃川"));
+    assert.ok(prompt.includes("房间旧消息16"));
+    assert.ok(!prompt.includes("房间旧消息17"));
+    return new Response(JSON.stringify({ choices: [{ message: { content: "房间自动概要：已压缩早期酒馆剧情。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await maybeAutoSummarizeRoom(current, members, settings, ctx);
+    assert.equal(result.skipped, false);
+  });
+
+  const saved = await getRoom(room.id, ctx);
+  assert.equal(saved.contextMemory.storySummary, "房间自动概要：已压缩早期酒馆剧情。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 16);
+  assert.equal(saved.messages.length, 20, "room history must remain intact");
+  console.log("  maybeAutoSummarizeRoom writes room summary: ok");
+}
+
+// ── writeSettings: 0 disables automatic summary ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  await writeSettings({ autoSummaryMessageThreshold: 0 }, ctx);
+  const settings = await readSettings(ctx);
+  assert.equal(settings.autoSummaryMessageThreshold, 0);
+  const plan = autoSummaryPlan(makeMessages(200), {}, settings);
+  assert.equal(plan.shouldSummarize, false);
+  assert.equal(plan.reason, "disabled");
+  console.log("  auto summary threshold 0 disables: ok");
+}
+
+console.log("context-summary tests ok");
