@@ -241,4 +241,11 @@ async function text(res) {
   console.log("  V2 runtime legacy-api import boundary: ok");
 }
 
+{
+  const css = await fs.readFile(path.join(pluginDir, "assets", "v2-style.css"), "utf8");
+  assert.ok(css.includes(".member-control-btn.mute.active .mic-icon::after"), "muted microphone icon uses CSS red slash overlay");
+  assert.ok(css.includes(".mic-icon::after"), "mic-icon CSS class used for mute overlay");
+  console.log("  Room composer mute icon CSS slash guard: ok");
+}
+
 console.log("V2 Alpha smoke tests passed.");

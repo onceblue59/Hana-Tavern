@@ -355,7 +355,7 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
 .member-controls button.force:hover { color: #fff; border-color: rgba(var(--accent-rgb),.62); box-shadow: 0 0 12px rgba(var(--accent-rgb),.12); }
 .member-control-icon { position: relative; width: 22px; height: 22px; display: grid; place-items: center; font-size: 16px; line-height: 1; }
 .member-control-symbol { position: relative; display: inline-grid; place-items: center; line-height: 1; }
-.member-control-btn.mute.active .member-control-icon::after { content: "🚫"; position: absolute; top: -5px; right: -7px; font-size: 15px; line-height: 1; filter: drop-shadow(0 0 4px rgba(224,58,74,.35)); }
+.member-control-btn.mute.active .mic-icon::after { content: ""; position: absolute; left: 50%; top: 50%; width: 26px; height: 2px; border-radius: 999px; background: rgba(224,58,74,.92); transform: translate(-50%, -50%) rotate(-35deg); box-shadow: 0 0 6px rgba(224,58,74,.42); pointer-events: none; }
 .member-control-label { font-size: 10px; transform: scale(.92); transform-origin: center top; color: currentColor; opacity: .90; }
 .add-member { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 

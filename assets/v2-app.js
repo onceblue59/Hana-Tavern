@@ -508,7 +508,7 @@
     if (!members.length) return '<div class="empty slim">房间没有成员</div>';
     function controlButton(kind, active, title, actionAttrName, id, icon, label, disabled) {
       return '<button type="button" class="member-control-btn ' + kind + (active ? ' active' : '') + '" title="' + attr(title) + '" ' + actionAttrName + '="' + attr(id) + '"' + (disabled ? ' disabled' : '') + '>' +
-        '<span class="member-control-icon"><span class="member-control-symbol">' + icon + '</span></span>' +
+        '<span class="member-control-icon' + (kind === 'mute' ? ' mic-icon' : '') + '" aria-hidden="true"><span class="member-control-symbol">' + icon + '</span></span>' +
         '<span class="member-control-label">' + h(label) + '</span>' +
       '</button>';
     }
