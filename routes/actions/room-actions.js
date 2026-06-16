@@ -2,7 +2,7 @@
 // All room operations go through page actions.
 
 import { field } from "./utils.js";
-import { ensureStore, readSettings, readState, writeState, setSessionUpdate } from "../../lib/store.js";
+import { ensureStore, readSettings, readState, writeState, setSessionUpdate, createId, nowIso } from "../../lib/store.js";
 import { getCharacter } from "../../lib/characters.js";
 import { getChat } from "../../lib/chats.js";
 import {
@@ -28,7 +28,9 @@ export const actions = new Set([
   "set-room-next-speaker",
   "toggle-room-member-muted",
   "add-room-member",
-  "remove-room-member"
+  "remove-room-member",
+  "new-room-chat",
+  "import-room-messages"
 ]);
 
 function parseMemberIds(body) {
@@ -70,6 +72,29 @@ function nextActiveMemberId(room, currentId, memberIdsOverride) {
 function cleanMutedMemberIds(room = {}, memberIdsOverride) {
   const memberIds = new Set((memberIdsOverride || room.memberIds || []).map(String));
   return [...new Set((room.mutedMemberIds || []).map(String).filter((id) => memberIds.has(id)))];
+}
+
+function normalizeImportedRoomMessages(messages = [], members = [], settings = {}) {
+  const memberIds = new Set((members || []).map((member) => String(member.id)));
+  return (Array.isArray(messages) ? messages : [])
+    .filter((message) => message && message.content != null)
+    .map((message) => {
+      const narration = message.kind === "narration" || message.messageKind === "narration" || message.speakerId === "__narration";
+      const assistant = message.role === "assistant";
+      const speakerId = narration
+        ? "__narration"
+        : (assistant && memberIds.has(String(message.speakerId || "")) ? String(message.speakerId) : (assistant ? "" : "__user"));
+      return {
+        id: message.id || createId(message.role || "message"),
+        role: assistant ? "assistant" : "user",
+        content: String(message.content || ""),
+        speakerId,
+        speakerName: narration ? "旁白" : (message.speakerName || (assistant ? "" : (settings.userName || "你"))),
+        kind: narration ? "narration" : (message.kind || message.messageKind || undefined),
+        createdAt: message.createdAt || nowIso(),
+        ...(message.error ? { error: true } : {})
+      };
+    });
 }
 
 export async function handleRoomAction(action, body, ctx = {}) {
@@ -232,8 +257,13 @@ export async function handleRoomAction(action, body, ctx = {}) {
     }
 
     const settings = await readSettings(ctx);
+    const messageKind = field(body, "messageKind") === "narration" ? "narration" : "character";
     const cleaned = applyRegexRules(settings.regexRules, content, "user");
-    const { room: updated, message } = await appendRoomMessage(room, "user", cleaned, ctx, {
+    const { room: updated, message } = await appendRoomMessage(room, "user", cleaned, ctx, messageKind === "narration" ? {
+      speakerId: "__narration",
+      speakerName: "旁白",
+      kind: "narration"
+    } : {
       speakerId: "__user",
       speakerName: settings.userName || "你"
     });
@@ -576,6 +606,68 @@ export async function handleRoomAction(action, body, ctx = {}) {
     return { type: "ok", text: mutedSet.has(characterId) ? "成员已闭麦。" : "成员已恢复发言。" };
   }
 
+
+  // ── new-room-chat: keep room/members, clear current room messages ──
+  if (action === "new-room-chat") {
+    const state = await readState(ctx);
+    const roomId = field(body, "roomId") || state.activeRoomId;
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+    const updated = await writeRoom({ ...room, messages: [] }, ctx);
+    const nextState = { ...state, ...setSessionUpdate({ type: "room", id: updated.id }) };
+    await writeState(nextState, ctx);
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      const members = await getRoomMembers(updated, ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          activeRoomId: updated.id,
+          chatId: null,
+          activeChatId: null,
+          renderContext: renderContextForRoom(updated, members, settings, nextState)
+        }
+      };
+    }
+    return { type: "ok", text: "已开启新的房间聊天。" };
+  }
+
+  // ── import-room-messages ──
+  if (action === "import-room-messages") {
+    const state = await readState(ctx);
+    const roomId = field(body, "roomId") || state.activeRoomId;
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+    const raw = field(body, "roomJson");
+    if (!raw) throw new Error("导入内容为空。");
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch { throw new Error("房间记录 JSON 格式无效。"); }
+    const settings = await readSettings(ctx);
+    const members = await getRoomMembers(room, ctx);
+    const messages = normalizeImportedRoomMessages(parsed?.messages || parsed?.room?.messages || [], members, settings);
+    const updated = await writeRoom({ ...room, messages }, ctx);
+    const nextState = { ...state, ...setSessionUpdate({ type: "room", id: updated.id }) };
+    await writeState(nextState, ctx);
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          activeRoomId: updated.id,
+          chatId: null,
+          activeChatId: null,
+          renderContext: renderContextForRoom(updated, members, settings, nextState)
+        }
+      };
+    }
+    return { type: "ok", text: "房间记录已导入。" };
+  }
+
   // ── add-room-member ──
   if (action === "add-room-member") {
     const roomId = field(body, "roomId");
@@ -839,6 +931,9 @@ function buildSystemPrompt(character, settings = {}) {
       ? "默认使用中文回复，除非用户明确要求其他语言。"
       : "Reply in the user's language unless asked otherwise.",
     character.userIdentity ? `用户在${character.name}眼中的身份\n${character.userIdentity}` : "",
+    settings.storySummary ? `故事概要\n${settings.storySummary}` : "",
+    settings.globalMemory ? `全局长效记忆\n${settings.globalMemory}` : "",
+    settings.characterMemories && character.id && settings.characterMemories[character.id] ? `与${character.name}的关系 / 好感度 / 核心共同经历\n${settings.characterMemories[character.id]}` : "",
     character.prompt ? `Character\n${character.prompt}` : "",
     character.scenario ? `Scenario\n${character.scenario}` : "",
     character.exampleDialogue ? `Example Dialogue\n${character.exampleDialogue}` : "",

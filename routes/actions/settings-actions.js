@@ -6,7 +6,8 @@ export const actions = new Set([
   "save-user-profile",
   "save-url-key",
   "test-model",
-  "refresh-models"
+  "refresh-models",
+  "save-context-memory"
 ]);
 
 export async function handleSettingsAction(action, body, ctx = {}) {
@@ -79,9 +80,30 @@ export async function handleSettingsAction(action, body, ctx = {}) {
       chatFontFamily: field(body, "chatFontFamily") || existing.chatFontFamily,
       systemLanguage: hasField(body, "systemLanguage") ? (field(body, "systemLanguage") || "zh-CN") : existing.systemLanguage,
       uiDensity: field(body, "uiDensity") || existing.uiDensity || "auto",
+      storySummary: hasField(body, "storySummary") ? field(body, "storySummary") : existing.storySummary,
+      globalMemory: hasField(body, "globalMemory") ? field(body, "globalMemory") : existing.globalMemory,
+      characterMemories: existing.characterMemories || {},
       availableModels: existing.availableModels || []
     }, ctx);
     return { type: "ok", text: "模型设置已保存。" };
+  }
+
+  if (action === "save-context-memory") {
+    const existing = await readSettings(ctx);
+    const characterId = String(field(body, "characterId") || "");
+    const characterMemories = { ...(existing.characterMemories || {}) };
+    if (characterId) {
+      const memory = field(body, "characterMemory");
+      if (memory) characterMemories[characterId] = memory;
+      else delete characterMemories[characterId];
+    }
+    await writeSettings({
+      ...existing,
+      storySummary: field(body, "storySummary"),
+      globalMemory: field(body, "globalMemory"),
+      characterMemories
+    }, ctx);
+    return { type: "ok", text: "上下文记忆已保存。" };
   }
 
   if (action === "save-user-profile") {

@@ -21,7 +21,9 @@
     roomAddOpen: false,
     roomRemoveMode: false,
     singleDraft: "",
-    roomDraft: ""
+    roomDraft: "",
+    composerMenuOpen: false,
+    inputMode: "character"
   };
 
   function h(value) {
@@ -219,6 +221,24 @@
     if (!list.length && message.content != null) list = [message.content];
     return list;
   }
+  function isNarrationMessage(message) {
+    return !!message && (message.kind === "narration" || message.messageKind === "narration" || message.speakerId === "__narration");
+  }
+  function chatPreview(chat) {
+    var messages = (chat && chat.messages) || [];
+    var last = messages.length ? messages[messages.length - 1] : null;
+    return last && last.content ? String(last.content).replace(/\s+/g, " ").slice(0, 80) : "开场记录";
+  }
+  function shortDate(value) {
+    if (!value) return "";
+    try { return new Date(value).toLocaleString("zh-CN", { hour12: false }); } catch (_) { return String(value); }
+  }
+  function currentCharacterMemory() {
+    var s = boot.settings || {};
+    var id = boot.activeCharacter && boot.activeCharacter.id || "";
+    var map = s.characterMemories || {};
+    return id ? (map[id] || "") : "";
+  }
 
   function currentMessageTarget() {
     if (currentMode() === "room") {
@@ -227,7 +247,8 @@
     return { type: "single", chatId: (boot.activeChat && boot.activeChat.id) || "" };
   }
   function renderMessage(message, target) {
-    var isUser = message.role === "user" || message.speakerId === "__user";
+    var isNarration = isNarrationMessage(message);
+    var isUser = !isNarration && (message.role === "user" || message.speakerId === "__user");
     var isEditing = ui.editingMessageId === message.id;
     target = target || {};
     var mode = target.type === "room" ? "room" : "single";
@@ -249,7 +270,7 @@
       '</div>' : '';
     var footerRight = "";
     if (!pending && !isEditing) {
-      if (!isUser) {
+      if (!isUser && !isNarration) {
         if (mode === "room") footerRight += '<button type="button" class="msg-action-btn" data-room-regenerate="' + attr(message.id) + '" title="重新生成">↻</button>';
         else footerRight += '<button type="button" class="msg-action-btn" data-regenerate-msg="' + attr(message.id) + '" title="重新生成">↻</button>';
       }
@@ -263,6 +284,14 @@
       '<input type="hidden" name="roomId" value="' + attr(roomId) + '">' +
       '<textarea name="content">' + h(messageText(message)) + '</textarea>' +
       '<div class="edit-actions"><button class="button primary">保存</button><button type="button" class="button" data-cancel-edit>取消</button></div></form>' : '';
+    if (isNarration) {
+      var narrationClass = "message-row narration" + (isEditing ? " editing" : "");
+      return '<div class="' + narrationClass + '" data-msg-id="' + attr(message.id || "") + '">' +
+        '<div class="narration-rule"><span>旁白</span></div>' +
+        '<div class="narration-body">' + (isEditing ? editForm : '<div class="message-content">' + content + '</div>') + '</div>' +
+        '<div class="message-footer"><div class="message-footer-left"></div><div class="message-footer-right">' + footerRight + '</div></div>' +
+        '</div>';
+    }
     var rowClass = "message-row" + (isUser ? " user" : " assistant") + (pending ? " pending" : "") + (isEditing ? " editing" : "");
     return '<div class="' + rowClass + '" data-msg-id="' + attr(message.id || "") + '">' +
       (isUser ? '' : avatar(speaker, "", "character")) +
@@ -333,19 +362,32 @@
       '<div class="header-right">' + (ch ? '<button class="small-btn" data-new-chat>新聊天</button>' : '') + '</div></header>';
   }
 
+  function renderComposerMenu(mode, disabled) {
+    var modeButtons = '<div class="composer-menu-segment"><button type="button" class="' + (ui.inputMode !== "narration" ? 'active' : '') + '" data-set-input-mode="character">角色</button><button type="button" class="' + (ui.inputMode === "narration" ? 'active narration' : '') + '" data-set-input-mode="narration">旁白</button></div>';
+    var popup = ui.composerMenuOpen ? '<div class="composer-popup">' +
+      '<div class="composer-popup-section"><strong>输入模式</strong>' + modeButtons + '<p>' + (ui.inputMode === "narration" ? '旁白会作为居中叙述写入上下文，不显示为气泡。' : '角色模式保持当前紫色输入框，按普通发言发送。') + '</p></div>' +
+      '<div class="composer-popup-section"><strong>功能模块</strong>' +
+        '<button type="button" data-open-context-memory>总结上下文 / 长效记忆</button>' +
+        '<button type="button" data-open-chat-history>聊天记录</button>' +
+        '<button type="button" data-composer-new-chat>' + (mode === "room" ? '新建房间聊天' : '新建聊天') + '</button>' +
+      '</div></div>' : '';
+    return '<div class="composer-tools"><button type="button" class="composer-menu-btn" data-keep-enabled="1" data-toggle-composer-menu title="功能菜单">≡</button>' + popup + '</div>';
+  }
   function renderComposer() {
     var mode = currentMode();
+    var narration = ui.inputMode === "narration";
     if (mode === "room") {
       var room = boot.activeRoom;
-      var current = roomCurrentSpeaker();
       var disabled = !room ? ' disabled' : '';
-      return '<form class="composer room-composer" data-room-composer>' +
-        '<textarea name="message" data-keep-enabled="1" placeholder="' + h(room ? "输入消息" : "请选择房间") + '"' + disabled + '>' + h(ui.roomDraft || "") + '</textarea>' +
+      return '<form class="composer room-composer' + (narration ? ' narration-mode' : '') + '" data-room-composer>' +
+        renderComposerMenu("room", disabled) +
+        '<textarea name="message" data-keep-enabled="1" placeholder="' + h(room ? (narration ? "输入旁白 / 场景 / 事件" : "输入消息") : "请选择房间") + '"' + disabled + '>' + h(ui.roomDraft || "") + '</textarea>' +
         '<button class="send-btn"' + disabled + ' title="发送">➤</button></form>';
     }
     var disabledSingle = !boot.activeCharacter ? ' disabled' : '';
-    return '<form class="composer" data-single-composer>' +
-      '<textarea name="message" data-keep-enabled="1" placeholder="' + h(boot.activeCharacter ? "输入消息" : "请选择角色") + '"' + disabledSingle + '>' + h(ui.singleDraft || "") + '</textarea>' +
+    return '<form class="composer single-composer' + (narration ? ' narration-mode' : '') + '" data-single-composer>' +
+      renderComposerMenu("single", disabledSingle) +
+      '<textarea name="message" data-keep-enabled="1" placeholder="' + h(boot.activeCharacter ? (narration ? "输入旁白 / 动作 / 时间地点切换" : "输入消息") : "请选择角色") + '"' + disabledSingle + '>' + h(ui.singleDraft || "") + '</textarea>' +
       '<button class="send-btn"' + disabledSingle + ' title="发送">➤</button></form>';
   }
   function renderCenter() {
@@ -635,6 +677,26 @@
         '<label>优先级<input name="regexPriority" type="number" value="' + attr(rr && rr.priority || 10) + '"></label>' +
         '<div class="two-col"><label>输入测试文本<textarea name="testText"></textarea></label><label>实时效果预览<textarea readonly></textarea></label></div>' +
         '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存</button></div></form>';
+    } else if (modal.type === "context-memory") {
+      var ms = boot.settings || {};
+      var charId = boot.activeCharacter && boot.activeCharacter.id || "";
+      title = "🧠 上下文与长效记忆";
+      body = '<form class="modal-form context-memory-form" data-save-context-memory>' +
+        '<label>故事概要<textarea name="storySummary" placeholder="用于压缩当前主线、时间线、核心事件。">' + h(ms.storySummary || "") + '</textarea></label>' +
+        '<label>全局长效记忆<textarea name="globalMemory" placeholder="用于固定宏观设定、世界观、长期规则，防止多 AI 记忆打架。">' + h(ms.globalMemory || "") + '</textarea></label>' +
+        '<input type="hidden" name="characterId" value="' + attr(charId) + '">' +
+        (charId ? '<label>当前角色关系 / 好感度 / 核心共同经历<textarea name="characterMemory" placeholder="只注入给当前角色。">' + h(currentCharacterMemory()) + '</textarea></label>' : '<div class="empty slim">选择单聊角色后，可以补充该角色专属记忆。</div>') +
+        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存并注入</button></div></form>';
+    } else if (modal.type === "chat-history") {
+      title = "🗂️ 聊天记录";
+      if (currentMode() === "room") {
+        var room = boot.activeRoom;
+        body = room ? '<div class="chat-history-modal room-history-modal"><div class="history-list"><label class="history-row active"><input type="checkbox" data-history-room-check checked><div><strong>' + h(roomTitle(room)) + '</strong><span>' + h(shortDate(room.updatedAt)) + '</span><small>' + h(chatPreview(room)) + '</small></div></label></div><div class="history-footer"><button type="button" class="button" data-export-room-history>导出当前房间记录</button><button type="button" class="button danger" data-new-room-chat>清空并新建</button><button type="button" class="button" data-import-room-history>导入</button><input type="file" hidden accept=".json,application/json,text/json" data-room-history-import-input></div></div>' : '<div class="empty slim">请先选择房间。</div>';
+      } else {
+        var chats = boot.chats || [];
+        var rows = chats.map(function(chat){ var active = boot.activeChat && boot.activeChat.id === chat.id; return '<label class="history-row' + (active ? ' active' : '') + '"><input type="checkbox" data-history-chat-check value="' + attr(chat.id) + '"><button type="button" class="history-main" data-select-chat-history="' + attr(chat.id) + '"><strong>' + h(chat.title || "未命名聊天") + '</strong><span>' + h(shortDate(chat.updatedAt || chat.createdAt)) + '</span><small>' + h(chatPreview(chat)) + '</small></button><button type="button" class="history-delete" data-delete-chat-history="' + attr(chat.id) + '">×</button></label>'; }).join("") || '<div class="empty slim">暂无聊天记录。</div>';
+        body = '<div class="chat-history-modal"><div class="history-list">' + rows + '</div><div class="history-footer"><label class="history-select-all"><input type="checkbox" data-history-select-all> 全选</label><button type="button" class="button" data-export-selected-chats>导出</button><button type="button" class="button danger" data-delete-selected-chats>删除</button><span class="history-spacer"></span><button type="button" class="button" data-import-chat-history>导入</button><input type="file" hidden accept=".json,application/json,text/json" data-chat-history-import-input></div></div>';
+      }
     } else if (modal.type === "confirm") {
       title = modal.title || "确认";
       body = '<div class="confirm-body"><p>' + h(modal.message || "") + '</p><div class="button-row"><button type="button" class="button" data-confirm-cancel>取消</button><button type="button" class="button primary" data-confirm-ok>确认</button></div></div>';
@@ -710,7 +772,7 @@
     var text = (new FormData(form).get("message") || "").toString().trim();
     if (!text || !boot.activeCharacter) return;
     await run(async function(){
-      var data = await pageAction("send-message", { message: text });
+      var data = await pageAction("send-message", { message: text, messageKind: ui.inputMode === "narration" ? "narration" : "character" });
       ui.singleDraft = "";
       mergeActionState(data); render(); scrollDown(true);
       var actionData = data.actionData || (data.result && data.result.data) || {};
@@ -754,7 +816,7 @@
     var text = (new FormData(form).get("message") || "").toString().trim();
     if (!text || !boot.activeRoom) return;
     await run(async function(){
-      var data = await pageAction("send-room-message", { message: text });
+      var data = await pageAction("send-room-message", { message: text, messageKind: ui.inputMode === "narration" ? "narration" : "character" });
       ui.roomDraft = "";
       mergeActionState(data); render(); scrollDown(true);
       await runRoomReplyPlan(false, {});
@@ -885,6 +947,12 @@
     app.querySelectorAll("[data-close-modal]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.modal = null; render(); }); });
     var backdrop = app.querySelector(".modal-backdrop");
     if (backdrop) backdrop.addEventListener("click", function(e){ if (e.target === backdrop) { ui.modal = null; render(); } });
+
+    app.querySelectorAll("[data-toggle-composer-menu]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.composerMenuOpen = !ui.composerMenuOpen; render(); }); });
+    app.querySelectorAll("[data-set-input-mode]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.inputMode = btn.dataset.setInputMode === "narration" ? "narration" : "character"; ui.composerMenuOpen = false; render(); }); });
+    app.querySelectorAll("[data-open-context-memory]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "context-memory" }; ui.composerMenuOpen = false; render(); }); });
+    app.querySelectorAll("[data-open-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "chat-history" }; ui.composerMenuOpen = false; render(); }); });
+    app.querySelectorAll("[data-composer-new-chat]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.composerMenuOpen = false; run(async function(){ if (currentMode() === "room") { mergeActionState(await pageAction("new-room-chat", { roomId: boot.activeRoom && boot.activeRoom.id || "" })); ui.tab = "rooms"; } else { mergeActionState(await pageAction("new-chat", { characterId: boot.activeCharacter && boot.activeCharacter.id || "" })); ui.tab = "single"; } await reload(); }); }); });
 
     ;(function(){
       var f = app.querySelector("[data-single-composer]");
@@ -1087,6 +1155,54 @@
           await reload();
         });
       });
+    })();
+
+    ;(function(){
+      var f = app.querySelector("[data-save-context-memory]");
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-context-memory", fd)); ui.modal = null; await reload(); }); });
+    })();
+    app.querySelectorAll("[data-select-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("select-chat", { chatId: btn.dataset.selectChatHistory })); ui.modal = null; ui.tab = "single"; await reload(); }); }); });
+    app.querySelectorAll("[data-delete-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); run(async function(){ mergeActionState(await pageAction("delete-chat", { chatId: btn.dataset.deleteChatHistory })); await reload(); ui.modal = { type: "chat-history" }; render(); }); }); });
+    ;(function(){
+      var all = app.querySelector("[data-history-select-all]");
+      if (all) all.addEventListener("change", function(){ app.querySelectorAll("[data-history-chat-check]").forEach(function(cb){ cb.checked = all.checked; }); });
+    })();
+    ;(function(){
+      var btn = app.querySelector("[data-export-selected-chats]");
+      if (btn) btn.addEventListener("click", function(){
+        var ids = Array.from(app.querySelectorAll("[data-history-chat-check]:checked")).map(function(cb){ return cb.value; });
+        if (!ids.length && boot.activeChat) ids = [boot.activeChat.id];
+        var chats = (boot.chats || []).filter(function(chat){ return ids.indexOf(chat.id) !== -1; });
+        downloadJson("hana-chat-export-" + Date.now() + ".json", { kind: "HanaChatExport", version: 1, chats: chats });
+      });
+    })();
+    ;(function(){
+      var btn = app.querySelector("[data-delete-selected-chats]");
+      if (btn) btn.addEventListener("click", function(){ run(async function(){ var ids = Array.from(app.querySelectorAll("[data-history-chat-check]:checked")).map(function(cb){ return cb.value; }); for (var i = 0; i < ids.length; i++) await pageAction("delete-chat", { chatId: ids[i] }); await reload(); ui.modal = { type: "chat-history" }; render(); }); });
+    })();
+    ;(function(){
+      var btn = app.querySelector("[data-import-chat-history]");
+      var input = app.querySelector("[data-chat-history-import-input]");
+      if (btn && input) {
+        btn.addEventListener("click", function(e){ e.preventDefault(); input.click(); });
+        input.addEventListener("change", function(){ if (!input.files || !input.files[0]) return; run(async function(){ mergeActionState(await pageAction("import-chat", { chatJson: await readTextFile(input.files[0]) })); input.value = ""; ui.modal = null; ui.tab = "single"; await reload(); }); });
+      }
+    })();
+    ;(function(){
+      var btn = app.querySelector("[data-export-room-history]");
+      if (btn) btn.addEventListener("click", function(){ if (!boot.activeRoom) return; downloadJson("hana-room-export-" + Date.now() + ".json", { kind: "HanaRoomMessagesExport", version: 1, room: boot.activeRoom, messages: boot.activeRoom.messages || [] }); });
+    })();
+    ;(function(){
+      var btn = app.querySelector("[data-new-room-chat]");
+      if (btn) btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("new-room-chat", { roomId: boot.activeRoom && boot.activeRoom.id || "" })); ui.modal = null; await reload(); }); });
+    })();
+    ;(function(){
+      var btn = app.querySelector("[data-import-room-history]");
+      var input = app.querySelector("[data-room-history-import-input]");
+      if (btn && input) {
+        btn.addEventListener("click", function(e){ e.preventDefault(); input.click(); });
+        input.addEventListener("change", function(){ if (!input.files || !input.files[0]) return; run(async function(){ mergeActionState(await pageAction("import-room-messages", { roomId: boot.activeRoom && boot.activeRoom.id || "", roomJson: await readTextFile(input.files[0]) })); input.value = ""; ui.modal = null; await reload(); }); });
+      }
     })();
 
     app.querySelectorAll("[data-toggle-stream]").forEach(function(btn){ btn.addEventListener("click", function(){

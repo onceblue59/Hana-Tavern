@@ -53,7 +53,14 @@ export async function handleSendMessageAction(action, body, ctx = {}) {
       baseChat = await createChat(character, ctx);
     }
 
-    const chat = await appendMessage(baseChat, "user", applyRegexRules(settings.regexRules, content, "user"), ctx);
+    const messageKind = field(body, "messageKind") === "narration" ? "narration" : "character";
+    const chat = await appendMessage(
+      baseChat,
+      "user",
+      applyRegexRules(settings.regexRules, content, "user"),
+      ctx,
+      messageKind === "narration" ? { speakerId: "__narration", speakerName: "旁白", kind: "narration" } : {}
+    );
     await writeState({
       ...state,
       ...setSessionUpdate({ type: "single", id: character.id }, { chatId: chat.id })

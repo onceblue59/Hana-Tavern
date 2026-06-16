@@ -428,3 +428,61 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
   .room-composer { grid-template-columns: 1fr 44px; }
   .composer-speaker, .composer-room-stack { display: none; }
 }
+
+/* V2 composer toolbox + narration mode */
+.composer { grid-template-columns: 38px minmax(0, 1fr) 44px; position: relative; }
+.room-composer { grid-template-columns: 38px minmax(0, 1fr) 44px; }
+.composer-tools { position: relative; display: flex; align-items: stretch; }
+.composer-menu-btn { width: 38px; min-height: 54px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.025); color: var(--accent-strong); font-size: 22px; line-height: 1; display: grid; place-items: center; }
+.composer-menu-btn:hover { border-color: rgba(var(--accent-rgb),.50); background: rgba(var(--accent-rgb),.08); color: #fff; }
+.composer-popup { position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 30; width: 256px; display: grid; gap: 10px; padding: 12px; border: 1px solid rgba(var(--accent-rgb),.28); border-radius: 12px; background: #181827; box-shadow: var(--shadow); }
+.composer-popup-section { display: grid; gap: 8px; }
+.composer-popup-section strong { font-size: 12px; color: var(--accent-strong); letter-spacing: .04em; }
+.composer-popup-section p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.composer-popup-section > button { min-height: 32px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text); text-align: left; }
+.composer-popup-section > button:hover { border-color: rgba(var(--accent-rgb),.34); background: rgba(var(--accent-rgb),.08); }
+.composer-menu-segment { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.composer-menu-segment button { min-height: 30px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255,255,255,.025); color: var(--muted); }
+.composer-menu-segment button.active { color: var(--accent-strong); border-color: rgba(var(--accent-rgb),.56); background: rgba(var(--accent-rgb),.12); }
+.composer-menu-segment button.active.narration { color: #ffb4b4; border-color: rgba(176,49,62,.70); background: rgba(111,22,34,.24); }
+.composer.narration-mode textarea { border-color: rgba(176,49,62,.72); background: #1b1017; box-shadow: 0 0 0 3px rgba(176,49,62,.12); }
+.composer.narration-mode textarea:focus { border-color: rgba(224,91,101,.82); box-shadow: 0 0 0 3px rgba(176,49,62,.22); }
+.composer.narration-mode .send-btn { border-color: rgba(176,49,62,.80); background: linear-gradient(180deg, #7c2735, #4b1622); box-shadow: 0 0 18px rgba(176,49,62,.16); }
+.composer.narration-mode .send-btn:hover { box-shadow: 0 0 22px rgba(224,91,101,.22); }
+.message-row.narration { display: grid; grid-template-columns: minmax(0, 760px); justify-content: center; gap: 6px; margin: 12px 0; padding: 0 16px; }
+.narration-rule { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; color: #c98e98; font-size: 11px; letter-spacing: .18em; }
+.narration-rule::before, .narration-rule::after { content: ""; height: 1px; background: linear-gradient(90deg, transparent, rgba(176,49,62,.52)); }
+.narration-rule::after { background: linear-gradient(90deg, rgba(176,49,62,.52), transparent); }
+.narration-body { justify-self: center; max-width: 760px; color: #d8c4cb; font-size: calc(var(--chat-font-size) - 1px); line-height: 1.65; text-align: center; padding: 2px 18px 4px; }
+.message-row.narration .message-footer { width: min(760px, 100%); justify-self: center; opacity: 0; pointer-events: none; }
+.message-row.narration:hover .message-footer { opacity: 1; pointer-events: auto; }
+.message-row.narration .edit-form { text-align: left; }
+
+/* Keep speaker glow on the flow board only; member console rows stay neutral. */
+.member-console .inspector-member.current,
+.member-console .inspector-member.next { border-color: var(--line); box-shadow: none; background: rgba(255,255,255,.025); }
+.member-console .inspector-member.current .member-text span { color: var(--muted); }
+.member-console .inspector-member.muted .member-text span { color: #ffaaaa; }
+
+/* Chat history / context memory modal */
+.modal-card-chat-history { width: min(760px, calc(100vw - 32px)); }
+.modal-card-context-memory { width: min(720px, calc(100vw - 32px)); }
+.context-memory-form textarea { min-height: 112px; }
+.chat-history-modal { display: grid; gap: 12px; }
+.history-list { display: grid; gap: 8px; max-height: 52vh; overflow: auto; padding-right: 2px; }
+.history-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.025); color: var(--text); }
+.history-row.active { border-color: rgba(var(--accent-rgb),.46); background: rgba(var(--accent-rgb),.07); }
+.history-row input { width: auto; }
+.history-main { min-width: 0; display: grid; gap: 3px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
+.history-main strong, .history-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.history-main span, .history-row span { color: var(--muted); font-size: 11px; }
+.history-main small, .history-row small { color: var(--subtle); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-delete { width: 28px; height: 28px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 18px; }
+.history-delete:hover { border-color: rgba(224,117,117,.52); color: #ffaaaa; background: rgba(224,58,74,.08); }
+.history-footer { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.history-select-all { display: inline-flex; grid-template-columns: none; align-items: center; gap: 6px; width: auto; }
+.history-select-all input { width: auto; }
+.history-spacer { flex: 1; }
+.v2-widget .composer { grid-template-columns: 20px minmax(0, 1fr) 20px; gap: 4px; padding: 4px 8px 6px; }
+.v2-widget .composer-menu-btn { width: 20px; min-height: 20px; font-size: 14px; border-radius: 6px; }
+.v2-widget .composer-popup { width: 220px; }

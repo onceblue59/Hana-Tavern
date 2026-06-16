@@ -1,6 +1,6 @@
-const { getChat, createChat, deleteChat, listChatsForCharacter } = await import("../../lib/chats.js");
+const { getChat, createChat, deleteChat, listChatsForCharacter, writeChat } = await import("../../lib/chats.js");
 const { getCharacter } = await import("../../lib/characters.js");
-const { ensureStore, readSettings, readState, writeState, setSessionUpdate } = await import("../../lib/store.js");
+const { ensureStore, readSettings, readState, writeState, setSessionUpdate, createId, nowIso } = await import("../../lib/store.js");
 const { field } = await import("./utils.js");
 const { createRenderContext } = await import("../../lib/render-context.js");
 const { enrichMessages } = await import("../../lib/message-renderer.js");
@@ -9,8 +9,25 @@ export const actions = new Set([
   "list-chats",
   "new-chat",
   "select-chat",
-  "delete-chat"
+  "delete-chat",
+  "import-chat"
 ]);
+
+
+function normalizeImportedMessages(messages = []) {
+  return (Array.isArray(messages) ? messages : [])
+    .filter((message) => message && message.content != null)
+    .map((message) => ({
+      id: message.id || createId(message.role || "message"),
+      role: message.role === "assistant" ? "assistant" : "user",
+      content: String(message.content || ""),
+      speakerId: message.speakerId || (message.kind === "narration" || message.messageKind === "narration" ? "__narration" : (message.role === "assistant" ? undefined : "__user")),
+      speakerName: message.speakerName || (message.kind === "narration" || message.messageKind === "narration" ? "旁白" : undefined),
+      kind: message.kind || message.messageKind || undefined,
+      createdAt: message.createdAt || nowIso(),
+      ...(message.error ? { error: true } : {})
+    }));
+}
 
 async function chatSelectionPayload(chat, ctx = {}) {
   const character = await getCharacter(chat.characterId, ctx);
@@ -70,6 +87,45 @@ export async function handleChatAction(action, body, ctx = {}) {
       };
     }
     return { type: "ok", text: "新聊天已开始。" };
+  }
+
+
+  if (action === "import-chat") {
+    const state = await readState(ctx);
+    const character = await getCharacter(field(body, "characterId") || state.activeCharacterId, ctx);
+    if (!character) throw new Error("请先选择角色后再导入聊天记录。");
+    const raw = field(body, "chatJson");
+    if (!raw) throw new Error("导入内容为空。");
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch { throw new Error("聊天记录 JSON 格式无效。"); }
+    const source = Array.isArray(parsed?.chats) ? parsed.chats[0] : (parsed?.chat || parsed);
+    const messages = normalizeImportedMessages(parsed?.messages || source?.messages || []);
+    const chat = await createChat(character, ctx);
+    const imported = {
+      ...chat,
+      title: String(source?.title || parsed?.title || `${character.name} / 导入 ${new Date().toLocaleString("zh-CN", { hour12: false })}`),
+      messages,
+      updatedAt: nowIso()
+    };
+    await writeChat(imported, ctx);
+    await writeState({
+      ...state,
+      ...setSessionUpdate({ type: "single", id: character.id }, { chatId: imported.id })
+    }, ctx);
+    const settings = await readSettings(ctx);
+    const chats = await listChatsForCharacter(character.id, ctx);
+    return {
+      type: "ajax-ok",
+      data: {
+        chat: imported,
+        character,
+        chats,
+        activeChatId: imported.id,
+        activeCharacterId: character.id,
+        messages: enrichMessages(imported.messages || [], settings),
+        renderContext: createRenderContext(character, settings)
+      }
+    };
   }
 
   if (action === "select-chat") {
