@@ -3,7 +3,7 @@ const { field, hasField } = await import("./utils.js");
 const { getChat, writeChat, listChatsForCharacter } = await import("../../lib/chats.js");
 const { getRoom, writeRoom, getRoomMembers } = await import("../../lib/rooms.js");
 const { buildContextMemoryPatch, normalizeContextMemory, recentMessageLimit } = await import("../../lib/context-memory.js");
-const { summarizeCandidateMessages, summarizeMessages } = await import("../../lib/context-summary.js");
+const { summarizeCandidateMessages, summarizeMessages, advanceChatAct, advanceRoomAct } = await import("../../lib/context-summary.js");
 
 export const actions = new Set([
   "save-settings",
@@ -12,7 +12,8 @@ export const actions = new Set([
   "test-model",
   "refresh-models",
   "save-context-memory",
-  "summarize-context"
+  "summarize-context",
+  "advance-act"
 ]);
 
 async function resolveSingleChatForSummary(body, state, session, ctx) {
@@ -212,6 +213,48 @@ export async function handleSettingsAction(action, body, ctx = {}) {
     }
 
     throw new Error("未知会话类型，无法生成上下文概要。");
+  }
+
+
+  if (action === "advance-act") {
+    const settings = await readSettings(ctx);
+    const state = await readState(ctx);
+    const session = state.currentSession || resolveSession(state);
+    if (!session?.type || !session.id) throw new Error("当前会话不存在，无法开启新篇章。");
+
+    const title = field(body, "actTitle") || field(body, "title") || "";
+
+    if (session.type === "room") {
+      const room = await getRoom(session.id, ctx);
+      if (!room) throw new Error("当前房间不存在，无法开启新篇章。");
+      const members = await getRoomMembers(room, ctx);
+      const result = await advanceRoomAct(room, members, settings, ctx, { title });
+      return {
+        type: "ajax-ok",
+        data: {
+          storySummary: result.storySummary || "",
+          summarized: !!result.summarized,
+          summarizedMessageCount: result.splitIndex || 0,
+          divider: result.divider || null
+        }
+      };
+    }
+
+    if (session.type === "single") {
+      const chat = await resolveSingleChatForSummary(body, state, session, ctx);
+      const result = await advanceChatAct(chat, settings, ctx, { title });
+      return {
+        type: "ajax-ok",
+        data: {
+          storySummary: result.storySummary || "",
+          summarized: !!result.summarized,
+          summarizedMessageCount: result.splitIndex || 0,
+          divider: result.divider || null
+        }
+      };
+    }
+
+    throw new Error("未知会话类型，无法开启新篇章。");
   }
 
   if (action === "save-user-profile") {

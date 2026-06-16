@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { createTestCtx, withMockFetch } from "./helpers.mjs";
+import { ensureStore, writeSettings, writeState, setSessionUpdate } from "../lib/store.js";
+import { createCharacter } from "../lib/characters.js";
+import { createChat, getChat, writeChat } from "../lib/chats.js";
+import { createRoom, getRoom, writeRoom } from "../lib/rooms.js";
+import { settingsWithContextMemory, selectRecentMessages } from "../lib/context-memory.js";
+import { handleAction } from "../routes/actions/index.js";
+
+function makeMessages(count, prefix = "旧消息") {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `m${index + 1}`,
+    role: index % 2 ? "assistant" : "user",
+    content: `${prefix}${index + 1}`,
+    speakerId: index % 2 ? "char-a" : "__user",
+    speakerName: index % 2 ? "角色A" : "你",
+    createdAt: `2026-06-17T00:00:${String(index).padStart(2, "0")}Z`
+  }));
+}
+
+// ── advance-act: single chat summarizes previous act, appends divider, preserves history ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "琉璃川", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4
+  }, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "旧概要：二人在酒馆相遇。" },
+    messages: makeMessages(8, "单聊前幕")
+  }, ctx);
+  await writeState({ ...setSessionUpdate({ type: "single", id: character.id }, { chatId: chat.id }) }, ctx);
+
+  await withMockFetch(async (url, options) => {
+    assert.equal(String(url), "https://api.test/v1/chat/completions");
+    const payload = JSON.parse(options.body);
+    const prompt = payload.messages[1].content;
+    assert.ok(prompt.includes("旧概要：二人在酒馆相遇。"));
+    assert.ok(prompt.includes("单聊前幕1"));
+    assert.ok(prompt.includes("单聊前幕8"));
+    return new Response(JSON.stringify({ choices: [{ message: { content: "新概要：第一幕酒馆风波已经结束。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "advance-act", ajax: "1", actTitle: "第一幕：酒馆风波", chatId: chat.id }, ctx);
+    assert.equal(result.type, "ajax-ok");
+    assert.equal(result.data.summarized, true);
+  });
+
+  const saved = await getChat(chat.id, ctx);
+  assert.equal(saved.messages.length, 9, "history plus one divider should be preserved");
+  assert.equal(saved.messages.at(-1).kind, "act-divider");
+  assert.equal(saved.messages.at(-1).content, "—— 以上为第一幕：酒馆风波 ——");
+  assert.equal(saved.contextMemory.storySummary, "新概要：第一幕酒馆风波已经结束。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 8);
+  const recent = selectRecentMessages(saved.messages, settingsWithContextMemory(settings, saved.contextMemory));
+  assert.deepEqual(recent.map((message) => message.content), ["—— 以上为第一幕：酒馆风波 ——"], "previous act should not remain in the recent prompt window");
+  console.log("  advance-act single boundary: ok");
+}
+
+// ── advance-act: room uses room scoped summary and keeps room messages in room file ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const charA = await createCharacter({ name: "琉璃川", prompt: "测试" }, ctx);
+  const charB = await createCharacter({ name: "莫宁", prompt: "测试" }, ctx);
+  const room = await createRoom({ title: "黑猫酒馆", memberIds: [charA.id, charB.id] }, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4,
+    userName: "星殇"
+  }, ctx);
+  await writeRoom({
+    ...room,
+    contextMemory: { storySummary: "旧房间概要：众人在黑猫酒馆。" },
+    messages: makeMessages(6, "房间前幕").map((msg, index) => ({
+      ...msg,
+      speakerId: index % 2 ? charA.id : "__user",
+      speakerName: index % 2 ? "琉璃川" : "星殇"
+    }))
+  }, ctx);
+  await writeState({ ...setSessionUpdate({ type: "room", id: room.id }) }, ctx);
+
+  await withMockFetch(async (url, options) => {
+    const payload = JSON.parse(options.body);
+    const prompt = payload.messages[1].content;
+    assert.ok(prompt.includes("房间“黑猫酒馆”"));
+    assert.ok(prompt.includes("旧房间概要：众人在黑猫酒馆。"));
+    assert.ok(prompt.includes("房间前幕6"));
+    return new Response(JSON.stringify({ choices: [{ message: { content: "房间新概要：黑猫酒馆第一幕已收束。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "advance-act", ajax: "1", actTitle: "第一幕：酒馆风波" }, ctx);
+    assert.equal(result.type, "ajax-ok");
+    assert.equal(result.data.summarizedMessageCount, 6);
+  });
+
+  const saved = await getRoom(room.id, ctx);
+  assert.equal(saved.messages.length, 7);
+  assert.equal(saved.messages.at(-1).kind, "act-divider");
+  assert.equal(saved.contextMemory.storySummary, "房间新概要：黑猫酒馆第一幕已收束。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 6);
+  const recent = selectRecentMessages(saved.messages, settingsWithContextMemory(settings, saved.contextMemory));
+  assert.equal(recent.length, 1);
+  assert.equal(recent[0].kind, "act-divider");
+  console.log("  advance-act room boundary: ok");
+}
+
+console.log("act-boundary tests ok");

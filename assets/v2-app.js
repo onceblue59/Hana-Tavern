@@ -221,8 +221,11 @@
     if (!list.length && message.content != null) list = [message.content];
     return list;
   }
+  function isActDividerMessage(message) {
+    return !!message && (message.kind === "act-divider" || message.messageKind === "act-divider");
+  }
   function isNarrationMessage(message) {
-    return !!message && (message.kind === "narration" || message.messageKind === "narration" || message.speakerId === "__narration");
+    return !!message && (isActDividerMessage(message) || message.kind === "narration" || message.messageKind === "narration" || message.speakerId === "__narration");
   }
   function chatPreview(chat) {
     var messages = (chat && chat.messages) || [];
@@ -304,6 +307,12 @@
       '<input type="hidden" name="roomId" value="' + attr(roomId) + '">' +
       '<textarea name="content">' + h(messageText(message)) + '</textarea>' +
       '<div class="edit-actions"><button class="button primary">保存</button><button type="button" class="button" data-cancel-edit>取消</button></div></form>' : '';
+    if (isActDividerMessage(message) && !isEditing) {
+      return '<div class="message-row act-divider" data-msg-id="' + attr(message.id || "") + '">' +
+        '<div class="act-divider-line"><span>' + content + '</span></div>' +
+        '<div class="message-footer"><div class="message-footer-left"></div><div class="message-footer-right">' + footerRight + '</div></div>' +
+        '</div>';
+    }
     if (isNarration) {
       var narrationClass = "message-row narration" + (isEditing ? " editing" : "");
       return '<div class="' + narrationClass + '" data-msg-id="' + attr(message.id || "") + '">' +
@@ -388,6 +397,7 @@
       '<div class="composer-popup-section"><strong>输入模式</strong>' + modeButtons + '<p>' + (ui.inputMode === "narration" ? '旁白会作为居中叙述写入上下文，不显示为气泡。' : '角色模式保持当前紫色输入框，按普通发言发送。') + '</p></div>' +
       '<div class="composer-popup-section"><strong>功能模块</strong>' +
         '<button type="button" data-open-context-memory>总结上下文 / 长效记忆</button>' +
+        '<button type="button" data-open-new-act>时光流转 / 新篇章</button>' +
         '<button type="button" data-open-chat-history>聊天记录</button>' +
         '<button type="button" data-composer-new-chat>' + (mode === "room" ? '新建房间聊天' : '新建聊天') + '</button>' +
       '</div></div>' : '';
@@ -712,6 +722,13 @@
         '<input type="hidden" name="characterId" value="' + attr(charId) + '">' +
         (charId ? '<label>当前角色关系 / 好感度 / 核心共同经历' + (ctxChar && ctxChar.name ? '<span class="field-hint">' + h(ctxChar.name) + '</span>' : '') + '<textarea name="characterMemory" placeholder="保存到当前聊天/房间，只注入给该角色。">' + h(currentCharacterMemory()) + '</textarea></label>' : '<div class="empty slim">选择单聊角色或房间发言人后，可以补充角色专属记忆。</div>') +
         '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存并注入</button></div></form>';
+    } else if (modal.type === "new-act") {
+      title = "🪄 时光流转 / 新篇章";
+      var scopeText = currentMode() === "room" ? "当前房间" : "当前单聊";
+      body = '<form class="modal-form new-act-form" data-advance-act>' +
+        '<p class="modal-note">系统会先把' + h(scopeText) + '现有消息合并进故事概要，然后在聊天区插入一条居中的篇章分割线。完整历史仍然保留，但分割线之前的消息不再作为最近消息窗口进入后续 prompt。</p>' +
+        '<label>上一幕标题 / 分割线文字<input name="actTitle" maxlength="80" placeholder="例如：第一幕：酒馆风波"></label>' +
+        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">总结旧剧情并开启下一幕</button></div></form>';
     } else if (modal.type === "chat-history") {
       title = "🗂️ 聊天记录";
       if (currentMode() === "room") {
@@ -976,6 +993,7 @@
     app.querySelectorAll("[data-toggle-composer-menu]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.composerMenuOpen = !ui.composerMenuOpen; render(); }); });
     app.querySelectorAll("[data-set-input-mode]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.inputMode = btn.dataset.setInputMode === "narration" ? "narration" : "character"; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-open-context-memory]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "context-memory" }; ui.composerMenuOpen = false; render(); }); });
+    app.querySelectorAll("[data-open-new-act]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "new-act" }; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-open-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "chat-history" }; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-composer-new-chat]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.composerMenuOpen = false; run(async function(){ if (currentMode() === "room") { mergeActionState(await pageAction("new-room-chat", { roomId: boot.activeRoom && boot.activeRoom.id || "" })); ui.tab = "rooms"; } else { mergeActionState(await pageAction("new-chat", { characterId: boot.activeCharacter && boot.activeCharacter.id || "" })); ui.tab = "single"; } await reload(); }); }); });
 
@@ -1177,6 +1195,19 @@
         run(async function(){
           mergeActionState(await pageAction("edit-message", fd));
           ui.editingMessageId = "";
+          await reload();
+        });
+      });
+    })();
+
+    ;(function(){
+      var f = app.querySelector("[data-advance-act]");
+      if (f) f.addEventListener("submit", function(e){
+        e.preventDefault();
+        var fd = new FormData(e.currentTarget);
+        run(async function(){
+          mergeActionState(await pageAction("advance-act", fd));
+          ui.modal = null;
           await reload();
         });
       });
