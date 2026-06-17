@@ -313,6 +313,30 @@
       '<span>已纳入概要 ' + h(status.summarizedMessageCount) + ' 条 · 当前消息 ' + h(status.totalMessages) + ' 条 · 最近窗口保留 ' + h(status.recentMessageLimit) + ' 条</span>' +
       '</div>';
   }
+  function contextActStatus() {
+    var messages = currentContextMessages();
+    var memory = currentContextMemory();
+    var totalMessages = messages.length;
+    var summarizedMessageCount = Math.max(0, Math.min(Math.floor(Number(memory.summarizedMessageCount) || 0), totalMessages));
+    var candidateMessages = messages.slice(summarizedMessageCount).filter(isSummaryCandidateMessage);
+    return {
+      totalMessages: totalMessages,
+      summarizedMessageCount: summarizedMessageCount,
+      pendingMessageCount: Math.max(0, totalMessages - summarizedMessageCount),
+      candidateMessageCount: candidateMessages.length,
+      canSummarize: candidateMessages.length > 0
+    };
+  }
+  function contextActStatusMarkup(status) {
+    status = status || contextActStatus();
+    var headline = status.canSummarize
+      ? "将把 " + status.candidateMessageCount + " 条未纳入概要的消息合并进故事概要"
+      : "当前没有可合并的新消息，会只插入篇章分割线";
+    return '<div class="context-act-meter' + (status.canSummarize ? ' can-update' : '') + '">' +
+      '<strong>' + h(headline) + '</strong>' +
+      '<span>已纳入概要 ' + h(status.summarizedMessageCount) + ' 条 · 当前消息 ' + h(status.totalMessages) + ' 条 · 本次候选 ' + h(status.candidateMessageCount) + ' 条</span>' +
+      '</div>';
+  }
   function currentContextCharacter() {
     if (currentMode() === "room") {
       var speaker = roomCurrentSpeaker && roomCurrentSpeaker();
@@ -798,19 +822,22 @@
       var ctxChar = currentContextCharacter();
       var charId = ctxChar && ctxChar.id || "";
       var summaryStatus = contextSummaryStatus();
-      title = "📖 故事概要与长效记忆";
+      title = "📖 故事概要 / 🧠 长效记忆";
       body = '<form class="modal-form context-memory-form" data-save-context-memory>' +
         '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">' +
         '<input type="hidden" name="roomId" value="' + attr(boot.activeRoom && boot.activeRoom.id || "") + '">' +
+        '<section class="context-memory-section story-summary-section"><div class="context-section-head"><strong>📖 故事概要</strong><span>当前聊天/房间 · 用于压缩旧剧情</span></div>' +
         contextSummaryStatusMarkup(summaryStatus) +
-        '<label>📖 故事概要<textarea name="storySummary" placeholder="保存到当前聊天/房间，用于压缩当前主线、时间线、核心事件。">' + h(currentStorySummary()) + '</textarea></label>' +
+        '<label>概要正文<textarea name="storySummary" placeholder="保存到当前聊天/房间，用于压缩当前主线、时间线、核心事件。">' + h(currentStorySummary()) + '</textarea></label>' +
         '<input type="hidden" name="summarizedMessageCount" value="' + attr(summaryStatus.summarizedMessageCount) + '">' +
         '<p class="field-note">AI 生成只读取最近消息窗口之前、且尚未纳入概要的旧消息；生成后会先填入文本框，保存时同步记录本次生成覆盖到的消息边界。</p>' +
-        '<div class="context-summary-tools"><button type="button" class="button primary" data-summarize-context>AI 生成概要 / 更新概要</button><span class="context-summary-status" data-context-summary-status></span></div>' +
-        '<label>全局长效记忆<textarea name="globalMemory" placeholder="保存到全局设置，用于固定宏观设定、世界观、长期规则。">' + h(ms.globalMemory || "") + '</textarea></label>' +
+        '<div class="context-summary-tools"><button type="button" class="button primary" data-summarize-context>AI 生成概要 / 更新概要</button><span class="context-summary-status" data-context-summary-status></span></div></section>' +
+        '<section class="context-memory-section"><div class="context-section-head"><strong>🧠 全局长效记忆</strong><span>全局设置 · 所有聊天共用</span></div>' +
+        '<label>固定世界观 / 长期规则<textarea name="globalMemory" placeholder="保存到全局设置，用于固定宏观设定、世界观、长期规则。">' + h(ms.globalMemory || "") + '</textarea></label></section>' +
         '<input type="hidden" name="characterId" value="' + attr(charId) + '">' +
+        '<section class="context-memory-section"><div class="context-section-head"><strong>👤 角色专属记忆</strong><span>当前上下文 · 只给对应角色</span></div>' +
         (charId ? '<label>当前角色关系 / 好感度 / 核心共同经历' + (ctxChar && ctxChar.name ? '<span class="field-hint">' + h(ctxChar.name) + '</span>' : '') + '<textarea name="characterMemory" placeholder="保存到当前聊天/房间，只注入给该角色。">' + h(currentCharacterMemory()) + '</textarea></label>' : '<div class="empty slim">选择单聊角色或房间发言人后，可以补充角色专属记忆。</div>') +
-        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存故事概要与记忆</button></div></form>';
+        '</section><div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存故事概要与记忆</button></div></form>';
     } else if (modal.type === "new-act") {
       title = "🪄 时光流转 / 新篇章";
       var scopeText = currentMode() === "room" ? "当前房间" : "当前单聊";
@@ -818,9 +845,12 @@
         ? '<input type="hidden" name="roomId" value="' + attr(boot.activeRoom && boot.activeRoom.id || "") + '">'
         : '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">';
       var actBusy = !!modal.busy;
+      var actSummaryStatus = contextActStatus();
       var actStatus = modal.error ? ('<span class="form-error">' + h(modal.error) + '</span>') : h(modal.status || "");
       body = '<form class="modal-form new-act-form" data-advance-act>' + actTargetHidden +
-        '<p class="modal-note">系统会先把' + h(scopeText) + '现有消息合并进故事概要，然后在聊天区插入一条居中的篇章分割线。完整历史仍然保留，但分割线之前的消息不再作为最近消息窗口进入后续 prompt。</p>' +
+        '<p class="modal-note">系统会先把' + h(scopeText) + '中尚未纳入故事概要的消息合并进概要，然后在聊天区插入一条居中的篇章分割线。完整历史仍然保留，后续 prompt 会优先使用新的故事概要与分割线之后的最近消息。</p>' +
+        contextActStatusMarkup(actSummaryStatus) +
+        '<p class="field-note">如果点击后又有新消息进入，本次概要只覆盖点击时已经存在的消息；并发更新时会保留最新概要，只追加分割线。</p>' +
         '<label>上一幕标题 / 分割线文字<input name="actTitle" maxlength="80" placeholder="例如：第一幕：酒馆风波" value="' + attr(modal.actTitle || "") + '"></label>' +
         '<div class="button-row"><button type="button" class="button" data-close-modal' + (actBusy ? ' disabled' : '') + '>取消</button><button class="button primary" data-advance-act-submit' + (actBusy ? ' disabled' : '') + '>' + (actBusy ? '正在总结并开启…' : '总结旧剧情并开启下一幕') + '</button></div>' +
         '<span class="new-act-status" data-advance-act-status>' + actStatus + '</span></form>';

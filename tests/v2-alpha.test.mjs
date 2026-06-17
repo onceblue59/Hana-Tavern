@@ -273,6 +273,21 @@ async function text(res) {
 
 {
   const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+  const css = await fs.readFile(path.join(pluginDir, "assets", "v2-style.css"), "utf8");
+  assert.ok(js.includes('title = "📖 故事概要 / 🧠 长效记忆"'), "context memory title separates summary and long-term memory");
+  assert.ok(js.includes('context-memory-section story-summary-section'), "context memory modal groups story summary separately");
+  assert.ok(js.includes("🧠 全局长效记忆"), "context memory modal has a global memory section");
+  assert.ok(js.includes("👤 角色专属记忆"), "context memory modal has a character memory section");
+  assert.ok(js.includes("function contextActStatus()"), "new-act modal has a scoped status helper");
+  assert.ok(js.includes("未纳入概要的消息合并进故事概要"), "new-act modal explains what will be summarized");
+  assert.ok(js.includes("并发更新时会保留最新概要，只追加分割线"), "new-act modal explains concurrent update safety");
+  assert.ok(css.includes(".context-memory-section"), "context memory sections have compact styling");
+  assert.ok(css.includes(".context-act-meter"), "new-act status meter has compact styling");
+  console.log("  context memory and new-act UX guard: ok");
+}
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
 
   // currentMessageTarget() must exist
   assert.ok(js.includes("function currentMessageTarget()"), "currentMessageTarget() exists");
