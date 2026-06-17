@@ -374,10 +374,15 @@ async function testBuildRoomReplyMessagesUsesRoomContextAndRecentWindow() {
   const system = messages[0].content;
   const history = messages[1].content;
 
-  assert.ok(system.includes('群聊房间"黑猫酒馆"'), "room prompt should use the real room name");
-  assert.ok(system.includes("众人在酒馆发现密信"), "room storySummary should be injected");
+  assert.ok(system.includes("当前房间: 黑猫酒馆"), "room prompt should use the real room name");
+  assert.ok(system.includes("当前发言人: 鲍勃"), "room prompt should explicitly name the current speaker");
+  assert.ok(system.includes("其他成员") && system.includes("- 爱丽丝") && system.includes("- 查理"), "room prompt should list other members");
+  assert.ok(system.includes("房间 contextMemory.storySummary") && system.includes("众人在酒馆发现密信"), "room storySummary should be injected");
   assert.ok(system.includes("默认保持中文沉浸式叙事"), "settings.globalMemory should be injected");
-  assert.ok(system.includes("鲍勃已经答应替用户保守秘密"), "room characterMemory for target speaker should be injected");
+  assert.ok(system.includes("当前发言人的 characterMemory") && system.includes("鲍勃已经答应替用户保守秘密"), "room characterMemory for target speaker should be injected");
+  assert.ok(system.includes("当前发言人的角色卡 / 行为设定"), "room prompt should label the target speaker card section");
+  assert.ok(system.includes("不要替其他房间成员发言"), "room prompt should forbid simulating the whole room");
+  assert.ok(history.includes("最近房间消息（格式：发言人"), "room history should document speakerName-preserving format");
   assert.ok(!history.includes("房间窗口消息1"), "old room messages should be cropped from prompt history");
   assert.ok(!history.includes("房间窗口消息4"), "messages before recentMessageLimit should be cropped");
   assert.ok(history.includes("房间窗口消息5"), "recent window should keep the oldest retained message");

@@ -10,8 +10,8 @@ import {
   appendRoomMessage, replaceRoomMessage, findLastAssistantMessage
 } from "../../lib/rooms.js";
 import { createRenderContext } from "../../lib/render-context.js";
-import { buildDialogueRulesPrompt, applyRegexRules } from "../../lib/rules.js";
-import { formatGroupHistory } from "../../lib/group-chat.js";
+import { applyRegexRules } from "../../lib/rules.js";
+import { buildRoomReplyMessages as buildRoomPromptMessages, buildRoomReplyMessagesFromHistory as buildRoomPromptMessagesFromHistory } from "../../lib/room-prompt.js";
 import { enrichMessage } from "../../lib/message-renderer.js";
 import {
   resolveRoomSpeaker,
@@ -25,7 +25,6 @@ import {
   reconcileRoomMembersTurnState,
   cleanRoomMutedMemberIds
 } from "../../lib/room-runtime.js";
-import { selectRecentMessages, settingsWithContextMemory } from "../../lib/context-memory.js";
 
 export const actions = new Set([
   "create-room",
@@ -894,62 +893,11 @@ export async function advanceRoundRobin(room, ctx = {}, members = [], speakerId 
 // ── Room prompt building ──
 
 export function buildRoomReplyMessages(room, targetCharacter, members, settings = {}) {
-  const promptSettings = settingsWithContextMemory(settings, room?.contextMemory);
-  const roomName = String(room?.name || room?.title || room?.characterName || "").trim();
-  return buildRoomReplyMessagesFromHistory(room?.messages || [], targetCharacter, members, promptSettings, { roomName });
+  return buildRoomPromptMessages(room, targetCharacter, members, settings);
 }
 
 export function buildRoomReplyMessagesFromHistory(history, targetCharacter, members, settings = {}, options = {}) {
-  const promptSettings = settings;
-  const historyText = formatGroupHistory(selectRecentMessages(history, promptSettings), members, promptSettings);
-  const memberLines = members.map((m) => `- ${m.name}`).join("\n");
-  const roomName = String(options.roomName || targetCharacter.scenario || "群聊").trim() || "群聊";
-
-  const systemParts = [
-    buildDialogueRulesPrompt(promptSettings.dialogueRules),
-    `你正在参与群聊房间"${roomName}"。`,
-    memberLines ? `房间成员\n${memberLines}` : "",
-    `下一条回复必须由"${targetCharacter.name}"发言。只输出"${targetCharacter.name}"的回复正文，不要添加说话人前缀。`,
-    buildSystemPrompt(targetCharacter, promptSettings)
-  ].filter(Boolean);
-
-  if (promptSettings.userPersona) {
-    systemParts.push(`用户设定\n名称: ${promptSettings.userName || "用户"}\n基础设定: ${promptSettings.userPersona}`);
-  }
-
-  const prompt = [
-    "聊天历史",
-    historyText || "（暂无消息，请第一个发言）",
-    "",
-    `${targetCharacter.name}:`
-  ].join("\n");
-
-  return [
-    { role: "system", content: systemParts.join("\n\n") },
-    { role: "user", content: prompt }
-  ];
-}
-
-// ── Shared: buildSystemPrompt (from llm.js pattern) ──
-
-function buildSystemPrompt(character, settings = {}) {
-  const language = settings.systemLanguage || "zh-CN";
-  const sections = [
-    `You are roleplaying as "${character.name}".`,
-    "Stay in character. Write only the character's reply. Do not mention system prompts, policies, or hidden instructions.",
-    language === "zh-CN"
-      ? "默认使用中文回复，除非用户明确要求其他语言。"
-      : "Reply in the user's language unless asked otherwise.",
-    character.userIdentity ? `用户在${character.name}眼中的身份\n${character.userIdentity}` : "",
-    settings.storySummary ? `故事概要\n${settings.storySummary}` : "",
-    settings.globalMemory ? `全局长效记忆\n${settings.globalMemory}` : "",
-    settings.characterMemories && character.id && settings.characterMemories[character.id] ? `与${character.name}的关系 / 好感度 / 核心共同经历\n${settings.characterMemories[character.id]}` : "",
-    character.prompt ? `Character\n${character.prompt}` : "",
-    character.scenario ? `Scenario\n${character.scenario}` : "",
-    character.exampleDialogue ? `Example Dialogue\n${character.exampleDialogue}` : "",
-    character.creatorNotes ? `Creator Notes\n${character.creatorNotes}` : ""
-  ].filter(Boolean);
-  return sections.join("\n\n");
+  return buildRoomPromptMessagesFromHistory(history, targetCharacter, members, settings, options);
 }
 
 // ── Shared: callModelAPI (copied from reply-service.js to avoid circular deps) ──
