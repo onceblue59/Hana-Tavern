@@ -9,13 +9,16 @@ import {
   buildWorldBookActivationPreview,
   buildWorldBookActivationSources,
   buildWorldBookAssistMessages,
+  buildWorldBookExportPayload,
   buildWorldBookPrompt,
   deleteWorldBookBook,
   deleteWorldBookEntry,
+  importWorldBookPayload,
   listWorldBookEntries,
   listWorldBooks,
   normalizeWorldBookAssistDraft,
   normalizeWorldBookStore,
+  parseWorldBookImportPayload,
   parseWorldBookAssistDraftText,
   parseWorldBookKeywords,
   toggleWorldBookEntry,
@@ -96,6 +99,36 @@ const directPreview = buildWorldBookActivationPreview({
 assert.deepEqual(directPreview.activeEntries.map((entry) => entry.id), [dlcEntry.id]);
 assert.deepEqual(directPreview.inactiveEntries.map((entry) => entry.id), [inactiveDlcEntry.id]);
 assert.deepEqual(directPreview.activeEntries[0].matchedKeywords, ["匿名信"]);
+
+
+
+const exportPayload = buildWorldBookExportPayload({ books: [tavernBook], entries: [alwaysEntry, keywordEntry] }, { bookId: tavernBook.id });
+assert.equal(exportPayload.kind, "HanaWorldBookExport", "native export payload declares Hana world-book kind");
+assert.equal(exportPayload.books.length, 1, "single-book export contains selected book only");
+assert.equal(exportPayload.entries.length, 2, "single-book export contains selected book entries");
+const parsedExport = parseWorldBookImportPayload(exportPayload);
+assert.equal(parsedExport.books[0].name, tavernBook.name, "native export can be parsed back for import");
+assert.equal(parsedExport.entries.length, 2, "native export parser preserves entries");
+
+const sillyLikeImport = parseWorldBookImportPayload({
+  name: "赛博朋克夜城世界书",
+  description: "兼容导入 world info / character book 形态",
+  entries: {
+    a: { comment: "夜城总纲", content: "夜城由巨型企业和帮派共同塑造。", keys: ["夜城"], constant: true, order: 10 },
+    b: { comment: "帮派地盘", content: "提到帮派时，应考虑街区势力范围。", keys: ["帮派", "街区"], order: 80 }
+  }
+});
+assert.equal(sillyLikeImport.books.length, 1, "world-info style import creates one book");
+assert.equal(sillyLikeImport.entries.length, 2, "world-info style import accepts object entries");
+assert.equal(sillyLikeImport.entries[0].activationMode, "always", "constant entries become always-active entries");
+
+const importedDirect = await importWorldBookPayload({
+  book: { name: "一次性导入测试世界书", description: "直接导入函数" },
+  entries: [{ title: "导入总纲", content: "这是直接导入测试。", activationMode: "always" }]
+}, ctx);
+assert.equal(importedDirect.importedBookCount, 1, "direct import creates a book");
+assert.equal(importedDirect.importedEntryCount, 1, "direct import creates entries");
+await deleteWorldBookBook(importedDirect.importedBooks[0].id, ctx);
 
 const promptText = buildWorldBookPrompt(directPreview.activeEntries, { books: [dlcBook] });
 assert.ok(promptText.includes("当前激活的世界书设定"), "active world-book entries can be formatted for prompt injection");
@@ -190,6 +223,30 @@ const chatAfterAssistSave = await getChat(chat.id, ctx);
 assert.equal(chatAfterAssistSave.loadedWorldBookIds.includes(assistedBookId), true, "assistant-created world book can be loaded into current chat");
 assert.equal("worldBookIds" in await getCharacter(character.id, ctx), false, "assistant-created DLC must still not mutate character card");
 
+
+
+const importActionResult = await handleAction({
+  action: "import-world-book",
+  ajax: "1",
+  worldBookJson: JSON.stringify({
+    name: "赛博朋克夜城世界书",
+    description: "用于当前聊天的穿越世界观",
+    entries: [
+      { comment: "夜城总纲", content: "夜城霓虹灯常年不灭，巨型企业控制城区资源。", keys: ["夜城", "霓虹"], constant: true, order: 15 },
+      { comment: "企业密钥", content: "企业密钥可以打开第七区资料库。", keys: ["企业密钥", "第七区"], order: 70 }
+    ]
+  }),
+  loadAfterImport: "1"
+}, ctx);
+assert.equal(importActionResult.type, "ajax-ok");
+assert.equal(importActionResult.data.worldBookImportResult.importedBookCount, 1, "import action reports imported book count");
+assert.equal(importActionResult.data.worldBookImportResult.importedEntryCount, 2, "import action reports imported entry count");
+const importedCyberBook = importActionResult.data.worldBookImportResult.importedBooks[0];
+assert.ok(importedCyberBook.id, "import action returns imported book id");
+const chatAfterImportAction = await getChat(chat.id, ctx);
+assert.equal(chatAfterImportAction.loadedWorldBookIds.includes(importedCyberBook.id), true, "imported world book can auto-load into current chat");
+assert.equal("worldBookIds" in await getCharacter(character.id, ctx), false, "importing world books must not mutate character card");
+
 delete ctx.sampleText;
 
 await writeState({ ...setSessionUpdate({ type: "room", id: room.id }, { roomId: room.id }) }, ctx);
@@ -211,6 +268,7 @@ await deleteWorldBookEntry(keywordEntry.id, ctx);
 assert.equal((await listWorldBookEntries(ctx)).some((entry) => entry.id === keywordEntry.id), false);
 await deleteWorldBookBook(dlcBook.id, ctx);
 await deleteWorldBookBook(assistedBookId, ctx);
+await deleteWorldBookBook(importedCyberBook.id, ctx);
 assert.equal((await listWorldBooks(ctx)).some((book) => book.id === dlcBook.id), false);
 assert.equal((await listWorldBooks(ctx)).some((book) => book.id === assistedBookId), false);
 assert.equal((await listWorldBookEntries(ctx)).some((entry) => entry.id === dlcEntry.id), false, "deleting a book removes its entries");
@@ -224,4 +282,4 @@ assert.equal(Array.isArray(savedFile.entries), true);
 await writeJson(paths(ctx).worldBook, savedFile);
 assert.equal((await listWorldBooks(ctx)).length, 1);
 
-console.log("world-book books/entries/session-loaded prompt injection + assistant draft tests ok");
+console.log("world-book books/entries/session-loaded prompt injection + assistant draft + import/export tests ok");

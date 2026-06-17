@@ -8,6 +8,7 @@ const {
   deleteWorldBookBook,
   deleteWorldBookEntry,
   getWorldBookBook,
+  importWorldBookPayload,
   listWorldBookEntries,
   listWorldBooks,
   normalizeLoadedWorldBookIds,
@@ -25,6 +26,7 @@ export const actions = new Set([
   "delete-world-book-book",
   "draft-world-book-from-text",
   "save-world-book-draft",
+  "import-world-book",
   "toggle-loaded-world-book",
   "save-world-book-entry",
   "toggle-world-book-entry",
@@ -248,6 +250,23 @@ export async function handleWorldBookAction(action, body, ctx = {}) {
   if (action === "save-world-book-draft") {
     const saved = await saveAssistantDraft(body, ctx);
     return { type: "ajax-ok", data: { ...(await actionPayload(ctx)), worldBookDraftSaved: saved } };
+  }
+
+
+  if (action === "import-world-book") {
+    const rawJson = field(body, "worldBookJson") || field(body, "importJson") || field(body, "json");
+    const imported = await importWorldBookPayload(rawJson, ctx);
+    const loadAfterImport = field(body, "loadAfterImport") !== "0";
+    if (loadAfterImport) {
+      const target = await currentWorldBookTarget(ctx);
+      const current = normalizeLoadedWorldBookIds(target.loadedWorldBookIds || []);
+      const next = [...current];
+      for (const book of imported.importedBooks || []) {
+        if (book?.id && !next.includes(book.id)) next.push(book.id);
+      }
+      if (next.length !== current.length) await writeLoadedWorldBookIds(target, next, ctx);
+    }
+    return { type: "ajax-ok", data: { ...(await actionPayload(ctx)), worldBookImportResult: { ...imported, loadedAfterImport: loadAfterImport } } };
   }
 
   if (action === "toggle-loaded-world-book") {
