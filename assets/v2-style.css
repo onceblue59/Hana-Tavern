@@ -163,7 +163,7 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
   background-position: center;
   background-repeat: no-repeat;
   filter: blur(40px) brightness(0.45);
-  opacity: 0.60;
+  opacity: 0.65;
   z-index: 0;
   pointer-events: none;
 }
