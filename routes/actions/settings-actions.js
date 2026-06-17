@@ -5,6 +5,19 @@ const { getRoom, writeRoom, getRoomMembers } = await import("../../lib/rooms.js"
 const { buildContextMemoryPatch, normalizeContextMemory, recentMessageLimit } = await import("../../lib/context-memory.js");
 const { summarizeCandidateMessages, summarizeMessagesSafely, summaryStatusForMessages, advanceChatAct, advanceRoomAct } = await import("../../lib/context-summary.js");
 
+const MODEL_MODE_PRESETS = {
+  strict: { temperature: 0.5, topP: 0.75, frequencyPenalty: 0.1, maxTokens: 700 },
+  balanced: { temperature: 0.85, topP: 0.9, frequencyPenalty: 0.2, maxTokens: 900 },
+  creative: { temperature: 1.15, topP: 0.95, frequencyPenalty: 0.35, maxTokens: 1200 }
+};
+
+function normalizeModePreset(value, fallback = "balanced") {
+  const normalized = String(value || fallback || "balanced").trim();
+  if (normalized === "wild") return "creative";
+  if (["strict", "balanced", "creative", "custom"].includes(normalized)) return normalized;
+  return fallback || "balanced";
+}
+
 export const actions = new Set([
   "save-settings",
   "save-user-profile",
@@ -116,17 +129,21 @@ export async function handleSettingsAction(action, body, ctx = {}) {
     const existing = await readSettings(ctx);
     const newApiKey = field(body, "apiKey");
     const streamField = body.streamEnabled;
+    const modePreset = hasField(body, "modePreset")
+      ? normalizeModePreset(field(body, "modePreset"), existing.modePreset || "balanced")
+      : normalizeModePreset(existing.modePreset || "balanced");
+    const presetValues = hasField(body, "modePreset") && modePreset !== "custom" ? MODEL_MODE_PRESETS[modePreset] : null;
     await writeSettings({
       ...existing,
       provider: "openai-compatible",
       baseUrl: hasField(body, "baseUrl") ? field(body, "baseUrl") : existing.baseUrl,
       apiKey: newApiKey || existing.apiKey || "",
       model: hasField(body, "model") ? field(body, "model") : existing.model,
-      modePreset: field(body, "modePreset") || existing.modePreset || "balanced",
-      temperature: hasField(body, "temperature") ? field(body, "temperature") : existing.temperature,
-      topP: hasField(body, "topP") ? field(body, "topP") : existing.topP,
-      frequencyPenalty: hasField(body, "frequencyPenalty") ? field(body, "frequencyPenalty") : existing.frequencyPenalty,
-      maxTokens: hasField(body, "maxTokens") ? field(body, "maxTokens") : existing.maxTokens,
+      modePreset,
+      temperature: presetValues ? presetValues.temperature : (hasField(body, "temperature") ? field(body, "temperature") : existing.temperature),
+      topP: presetValues ? presetValues.topP : (hasField(body, "topP") ? field(body, "topP") : existing.topP),
+      frequencyPenalty: presetValues ? presetValues.frequencyPenalty : (hasField(body, "frequencyPenalty") ? field(body, "frequencyPenalty") : existing.frequencyPenalty),
+      maxTokens: presetValues ? presetValues.maxTokens : (hasField(body, "maxTokens") ? field(body, "maxTokens") : existing.maxTokens),
       memoryLength: field(body, "memoryLength") || existing.memoryLength,
       recentMessageLimit: hasField(body, "recentMessageLimit") ? field(body, "recentMessageLimit") : existing.recentMessageLimit,
       autoSummaryMessageThreshold: hasField(body, "autoSummaryMessageThreshold") ? field(body, "autoSummaryMessageThreshold") : existing.autoSummaryMessageThreshold,

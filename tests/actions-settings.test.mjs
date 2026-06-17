@@ -81,6 +81,45 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
   console.log("  save-settings empty apiKey keeps existing: ok");
 }
 
+// ── save-settings: model presets apply distinct sampling values and custom preserves edits ──
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+
+  await handleAction({
+    action: "save-settings",
+    modePreset: "creative",
+    temperature: "0.1",
+    topP: "0.1",
+    frequencyPenalty: "0",
+    maxTokens: "100"
+  }, ctx);
+  const creative = await readSettings(ctx);
+  assert.equal(creative.modePreset, "creative");
+  assert.equal(creative.temperature, 1.15);
+  assert.equal(creative.topP, 0.95);
+  assert.equal(creative.frequencyPenalty, 0.35);
+  assert.equal(creative.maxTokens, 1200);
+
+  await handleAction({
+    action: "save-settings",
+    modePreset: "custom",
+    temperature: "0.66",
+    topP: "0.88",
+    frequencyPenalty: "0.12",
+    maxTokens: "777"
+  }, ctx);
+  const custom = await readSettings(ctx);
+  assert.equal(custom.modePreset, "custom");
+  assert.equal(custom.temperature, 0.66);
+  assert.equal(custom.topP, 0.88);
+  assert.equal(custom.frequencyPenalty, 0.12);
+  assert.equal(custom.maxTokens, 777);
+
+  console.log("  save-settings model presets/custom: ok");
+}
+
 
 // ── save-context-memory: story summary is scoped to active chat ──
 

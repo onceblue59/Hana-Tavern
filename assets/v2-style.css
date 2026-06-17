@@ -452,7 +452,7 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
 .composer.narration-mode textarea:focus { border-color: rgba(224,91,101,.82); box-shadow: 0 0 0 3px rgba(176,49,62,.22); }
 .composer.narration-mode .send-btn { border-color: rgba(176,49,62,.80); background: linear-gradient(180deg, #7c2735, #4b1622); box-shadow: 0 0 18px rgba(176,49,62,.16); }
 .composer.narration-mode .send-btn:hover { box-shadow: 0 0 22px rgba(224,91,101,.22); }
-.message-row.narration { display: grid; grid-template-columns: minmax(0, 760px); justify-content: center; gap: 6px; margin: 12px 0; padding: 0 16px; }
+.message-row.narration { display: grid; grid-template-columns: minmax(0, 760px); justify-content: center; align-self: stretch; width: 100%; max-width: 100%; box-sizing: border-box; gap: 6px; margin: 12px 0; padding: 0 16px; }
 .narration-rule { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; color: #c98e98; font-size: 11px; letter-spacing: .18em; }
 .narration-rule::before, .narration-rule::after { content: ""; height: 1px; background: linear-gradient(90deg, transparent, rgba(176,49,62,.52)); }
 .narration-rule::after { background: linear-gradient(90deg, rgba(176,49,62,.52), transparent); }
@@ -461,7 +461,7 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
 .message-row.narration:hover .message-footer { opacity: 1; pointer-events: auto; }
 .message-row.narration .edit-form { text-align: left; }
 
-.message-row.act-divider { display: grid; grid-template-columns: minmax(0, 820px); justify-content: center; gap: 6px; margin: 22px 0; padding: 0 16px; }
+.message-row.act-divider { display: grid; grid-template-columns: minmax(0, 820px); justify-content: center; align-self: stretch; width: 100%; max-width: 100%; box-sizing: border-box; gap: 6px; margin: 22px 0; padding: 0 16px; }
 .act-divider-line { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; color: #ead6df; font-size: 13px; letter-spacing: .10em; text-align: center; }
 .act-divider-line::before, .act-divider-line::after { content: ""; height: 1px; background: linear-gradient(90deg, transparent, rgba(var(--accent-rgb),.58)); }
 .act-divider-line::after { background: linear-gradient(90deg, rgba(var(--accent-rgb),.58), transparent); }

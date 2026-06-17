@@ -5,6 +5,36 @@
   var boot = window.__HANA_TAVERN_V2__ || {};
   var isWidget = !!window.__HANA_TAVERN_WIDGET__;
   var app = document.getElementById("app");
+  var MODEL_MODE_PRESETS = {
+    strict: { temperature: "0.50", topP: "0.75", frequencyPenalty: "0.10", maxTokens: "700" },
+    balanced: { temperature: "0.85", topP: "0.90", frequencyPenalty: "0.20", maxTokens: "900" },
+    creative: { temperature: "1.15", topP: "0.95", frequencyPenalty: "0.35", maxTokens: "1200" }
+  };
+  function normalizeModelPreset(value) {
+    value = String(value || "balanced");
+    if (value === "wild") return "creative";
+    return MODEL_MODE_PRESETS[value] || value === "custom" ? value : "balanced";
+  }
+  function modelNumberValue(value, fallback) {
+    return value === 0 || value ? String(value) : String(fallback);
+  }
+  function sameModelNumber(value, expected) {
+    var actual = Number(value);
+    var target = Number(expected);
+    return Number.isFinite(actual) && Math.abs(actual - target) < 0.0001;
+  }
+  function resolvedModelPreset(settings) {
+    settings = settings || {};
+    var presetId = normalizeModelPreset(settings.modePreset);
+    if (presetId === "custom") return "custom";
+    var preset = MODEL_MODE_PRESETS[presetId];
+    if (!preset) return "custom";
+    var matches = sameModelNumber(settings.temperature, preset.temperature) &&
+      sameModelNumber(settings.topP, preset.topP) &&
+      sameModelNumber(settings.frequencyPenalty, preset.frequencyPenalty) &&
+      sameModelNumber(settings.maxTokens, preset.maxTokens);
+    return matches ? presetId : "custom";
+  }
   var ui = {
     tab: boot.session && boot.session.type === "room" ? "rooms" : "single",
     inspector: "character",
@@ -683,7 +713,7 @@
       '<div class="header-left">' + (ch ? avatar(ch, "small", "character") : '') + '</div>' +
       '<div class="header-center"><div class="header-title">' + h(ch ? ch.name : "选择一个角色") + '</div>' +
       '<div class="header-subtitle">' + h(ch ? ((boot.activeChat && boot.activeChat.title) || "") : "导入或创建角色后开始聊天") + '</div></div>' +
-      '<div class="header-right">' + (ch ? '<button class="small-btn" data-new-chat>新聊天</button>' : '') + '</div></header>';
+      '<div class="header-right"></div></header>';
   }
 
   function renderComposerMenu(mode, disabled) {
@@ -801,11 +831,12 @@
   }
   function renderSettingsLeft() {
     var s = boot.settings || {};
+    var presetId = resolvedModelPreset(s);
     var general = '<form class="settings-form" data-save-settings>' +
-      '<label>模式预设<select name="modePreset"><option value="balanced"' + (s.modePreset !== 'strict' && s.modePreset !== 'creative' ? ' selected' : '') + '>⚖️ 平衡模式</option><option value="creative"' + (s.modePreset === 'creative' ? ' selected' : '') + '>🎨 创作模式</option><option value="strict"' + (s.modePreset === 'strict' ? ' selected' : '') + '>🧊 严格模式</option></select></label>' +
-      '<label>🌡️ 温度<input name="temperature" type="number" step="0.01" value="' + attr(s.temperature || 0.85) + '"></label>' +
-      '<div class="two-col"><label>🎯 Top P<input name="topP" type="number" step="0.01" value="' + attr(s.topP || 0.9) + '"></label><label>🚫 频率惩罚<input name="frequencyPenalty" type="number" step="0.01" value="' + attr(s.frequencyPenalty || 0.2) + '"></label></div>' +
-      '<div class="two-col"><label>⌁ 单次最大字数<input name="maxTokens" type="number" value="' + attr(s.maxTokens || 900) + '"></label><label>🧠 记忆长度<input name="memoryLength" type="number" value="' + attr(s.memoryLength || 4096) + '"></label></div>' +
+      '<label>模式预设<select name="modePreset" data-model-preset-select><option value="balanced"' + (presetId === 'balanced' ? ' selected' : '') + '>⚖️ 平衡模式</option><option value="creative"' + (presetId === 'creative' ? ' selected' : '') + '>🎨 创作模式</option><option value="strict"' + (presetId === 'strict' ? ' selected' : '') + '>🧊 严格模式</option><option value="custom"' + (presetId === 'custom' ? ' selected' : '') + '>🛠️ 自定义模式</option></select></label>' +
+      '<label>🌡️ 温度<input name="temperature" data-model-preset-value type="number" step="0.01" value="' + attr(modelNumberValue(s.temperature, 0.85)) + '"></label>' +
+      '<div class="two-col"><label>🎯 Top P<input name="topP" data-model-preset-value type="number" step="0.01" value="' + attr(modelNumberValue(s.topP, 0.9)) + '"></label><label>🚫 频率惩罚<input name="frequencyPenalty" data-model-preset-value type="number" step="0.01" value="' + attr(modelNumberValue(s.frequencyPenalty, 0.2)) + '"></label></div>' +
+      '<div class="two-col"><label>⌁ 单次最大字数<input name="maxTokens" data-model-preset-value type="number" value="' + attr(modelNumberValue(s.maxTokens, 900)) + '"></label><label>🧠 记忆长度<input name="memoryLength" type="number" value="' + attr(modelNumberValue(s.memoryLength, 4096)) + '"></label></div>' +
       '<div class="two-col"><label>🪟 最近消息窗口<input name="recentMessageLimit" type="number" min="4" max="80" value="' + attr(s.recentMessageLimit || 20) + '"></label><label>🪄 自动概要阈值<input name="autoSummaryMessageThreshold" type="number" min="0" max="2000" value="' + attr(s.autoSummaryMessageThreshold == null ? 200 : s.autoSummaryMessageThreshold) + '"></label></div>' +
       '<p class="field-note">自动概要阈值为 0 时关闭；达到阈值后只压缩较早历史，最近消息窗口仍保留原文。</p>' +
       '<div class="two-col"><label>字号<input name="chatFontSize" type="number" value="' + attr(s.chatFontSize || 16) + '"></label><label>字体<select name="chatFontFamily"><option value="sans"' + (s.chatFontFamily !== 'serif' ? ' selected' : '') + '>衬线体</option><option value="serif"' + (s.chatFontFamily === 'serif' ? ' selected' : '') + '>宋体/衬线</option></select></label></div>' +
@@ -1464,8 +1495,6 @@
     app.querySelectorAll("[data-select-room]").forEach(function(btn){
       btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("select-room", { roomId: btn.dataset.selectRoom })); ui.tab = "rooms"; render(); }); });
     });
-    var newChat = app.querySelector("[data-new-chat]");
-    if (newChat) newChat.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("new-chat", { characterId: boot.activeCharacter && boot.activeCharacter.id || "" })); ui.tab = "single"; render(); }); });
     var openUser = app.querySelector("[data-open-user]");
     if (openUser) openUser.addEventListener("click", function(){ ui.inspector = "user"; ui.charMenu = false; render(); });
     var toggleCharMenu = app.querySelector("[data-toggle-character-menu]");
@@ -1899,6 +1928,23 @@
         render();
       });
     }); });
+    ;(function(){
+      app.querySelectorAll("[data-model-preset-select]").forEach(function(select){
+        var form = select.closest("form");
+        if (!form) return;
+        select.addEventListener("change", function(){
+          var preset = MODEL_MODE_PRESETS[select.value];
+          if (!preset) return;
+          Object.keys(preset).forEach(function(name){
+            var input = form.querySelector('[name="' + name + '"]');
+            if (input) input.value = preset[name];
+          });
+        });
+        form.querySelectorAll("[data-model-preset-value]").forEach(function(input){
+          input.addEventListener("input", function(){ select.value = "custom"; });
+        });
+      });
+    })();
     ;(function(){
       var f = app.querySelector("[data-save-settings]");
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-settings", fd)); ui.modal = null; await reload(); }); });
