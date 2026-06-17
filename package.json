@@ -9,7 +9,7 @@
   },
   "scripts": {
     "test": "node ./tests/v2-alpha.test.mjs",
-    "test:v2": "node ./tests/v2-alpha.test.mjs && node ./tests/page-single-flow.test.mjs && node ./tests/page-room-flow.test.mjs && node ./tests/page-settings-rules-flow.test.mjs && node ./tests/page-character-import-flow.test.mjs && node ./tests/page-character-delete-flow.test.mjs && node ./tests/session-state.test.mjs && node ./tests/rule-test.mjs && node ./tests/room-store.test.mjs && node ./tests/room-actions.test.mjs && node ./tests/room-runtime.test.mjs && node ./tests/reply-service.test.mjs && node ./tests/context-summary.test.mjs && node ./tests/act-boundary.test.mjs && node ./tests/page-render.test.mjs && node ./tests/message-renderer.test.mjs && node ./tests/actions-settings.test.mjs && node ./tests/actions-message.test.mjs && node ./tests/actions-character.test.mjs",
+    "test:v2": "node ./tests/v2-alpha.test.mjs && node ./tests/page-single-flow.test.mjs && node ./tests/page-room-flow.test.mjs && node ./tests/page-settings-rules-flow.test.mjs && node ./tests/page-character-import-flow.test.mjs && node ./tests/page-character-delete-flow.test.mjs && node ./tests/session-state.test.mjs && node ./tests/rule-test.mjs && node ./tests/room-store.test.mjs && node ./tests/room-actions.test.mjs && node ./tests/room-runtime.test.mjs && node ./tests/reply-service.test.mjs && node ./tests/context-summary.test.mjs && node ./tests/act-boundary.test.mjs && node ./tests/page-render.test.mjs && node ./tests/message-renderer.test.mjs && node ./tests/actions-settings.test.mjs && node ./tests/actions-message.test.mjs && node ./tests/actions-character.test.mjs && node ./tests/world-book.test.mjs",
     "smoke": "node ./tests/v2-alpha.test.mjs"
   },
   "dependencies": {

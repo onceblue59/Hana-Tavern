@@ -517,3 +517,21 @@ button.history-row:hover { border-color: rgba(var(--accent-rgb),.34); background
 .v2-widget .composer-popup { width: 200px; }
 .field-hint { margin-left: 8px; font-size: 12px; color: var(--muted); opacity: .78; }
 .field-note { margin: -2px 0 4px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+
+/* P3.1 World Book management */
+.modal-card-world-book { width: min(760px, calc(100vw - 32px)); }
+.world-book-modal { display: grid; gap: 12px; }
+.world-book-list { display: grid; gap: 8px; max-height: 28vh; overflow: auto; padding-right: 2px; }
+.world-book-card { display: grid; gap: 7px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.025); }
+.world-book-card.disabled { opacity: .62; }
+.world-book-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.world-book-card-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.world-book-card-head span { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.world-book-card p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.world-book-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.world-book-tags span { padding: 2px 7px; border: 1px solid rgba(var(--accent-rgb),.22); border-radius: 999px; background: rgba(var(--accent-rgb),.08); color: var(--accent-strong); font-size: 11px; }
+.world-book-card-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.world-book-card-actions .small-btn { min-height: 28px; padding: 4px 8px; font-size: 12px; }
+.small-btn.danger.confirm-delete { background: rgba(224,58,74,.92); border-color: rgba(255,138,149,.82); color: #fff; }
+.world-book-form { padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.world-book-form textarea { min-height: 130px; }
