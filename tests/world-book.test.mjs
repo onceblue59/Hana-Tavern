@@ -39,6 +39,17 @@ const room = await createRoom({ name: "黑猫酒馆", memberIds: [character.id, 
 
 assert.deepEqual(parseWorldBookKeywords("酒馆，黑猫\n秘密、酒馆"), ["酒馆", "黑猫", "秘密"]);
 
+
+const emptyWorldBookActivation = await resolveWorldBookActivationForPrompt({
+  ctx,
+  chat,
+  character,
+  settings: { recentMessageLimit: 5 }
+});
+assert.deepEqual(emptyWorldBookActivation.loadedWorldBookIds, [], "unloaded world books stay empty");
+assert.deepEqual(emptyWorldBookActivation.activeWorldBookEntries, [], "world books are optional when none are loaded");
+assert.equal(emptyWorldBookActivation.worldBookPrompt, "", "no loaded world book should not inject prompt text");
+
 const migrated = normalizeWorldBookStore([
   { title: "旧全局条目", content: "旧版 scope 数据", scope: "global", keywords: "旧版" }
 ]);

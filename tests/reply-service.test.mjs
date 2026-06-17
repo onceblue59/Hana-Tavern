@@ -99,6 +99,15 @@ await writeState(state, ctx);
   assert.ok(!msgs[0].content.includes("眼中的身份"), "empty userIdentity omits the section");
 }
 
+{
+  const noLoreChar = await createCharacter({
+    name: "无世界书",
+    prompt: "正常回复。"
+  }, ctx);
+  const noLoreChat = await createChat(noLoreChar, ctx);
+  const msgs = buildReplyMessages(noLoreChar, noLoreChat, {});
+  assert.ok(!msgs[0].content.includes("当前激活的世界书设定"), "no loaded world book does not inject world-book section");
+}
 
 {
   const loreChar = await createCharacter({

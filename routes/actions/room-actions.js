@@ -13,7 +13,7 @@ import { createRenderContext } from "../../lib/render-context.js";
 import { applyRegexRules } from "../../lib/rules.js";
 import { buildRoomReplyMessages as buildRoomPromptMessages, buildRoomReplyMessagesFromHistory as buildRoomPromptMessagesFromHistory } from "../../lib/room-prompt.js";
 import { enrichMessage } from "../../lib/message-renderer.js";
-import * as worldBook from "../../lib/world-book.js";
+import { resolveWorldBookActivationForPrompt } from "../../lib/world-book.js";
 import {
   resolveRoomSpeaker,
   advanceRoomTurnAfterAssistant,
@@ -71,14 +71,8 @@ function queueAutoSummaryRoom(room, members, settings, ctx) {
     });
 }
 
-async function resolveWorldBookActivationForPromptSafe(options = {}) {
-  return typeof worldBook.resolveWorldBookActivationForPrompt === "function"
-    ? worldBook.resolveWorldBookActivationForPrompt(options)
-    : null;
-}
-
 async function settingsWithRoomWorldBook(room, character, members, settings = {}, ctx = {}, history = null) {
-  const activation = await resolveWorldBookActivationForPromptSafe({
+  const activation = await resolveWorldBookActivationForPrompt({
     ctx,
     settings,
     room,
