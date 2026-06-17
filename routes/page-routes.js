@@ -9,6 +9,7 @@ import { ensureStore, readSettings, readState } from "../lib/store.js";
 import { getCharacter, listCharacters } from "../lib/characters.js";
 import { getChat, listChatsForCharacter } from "../lib/chats.js";
 import { getRoom, getRoomMembers, listRoomSummaries } from "../lib/rooms.js";
+import { listWorldBookEntries } from "../lib/world-book.js";
 import { enrichMessages, escapeHtml } from "../lib/message-renderer.js";
 import { scriptJson } from "./page-data.js";
 import { streamReplyResponse } from "./stream-routes.js";
@@ -105,6 +106,22 @@ export async function buildV2BootData(ctx = {}) {
     if (activeChat?.mode === "group") activeChat = null;
   }
 
+  const worldBookContext = session?.type === "room"
+    ? {
+        type: "room",
+        roomId: activeRoom?.id || "",
+        characterIds: roomMembers.map((member) => member.id).filter(Boolean)
+      }
+    : {
+        type: "single",
+        characterId: activeCharacter?.id || "",
+        characterIds: activeCharacter?.id ? [activeCharacter.id] : []
+      };
+  const [worldBookEntries, allWorldBookEntries] = await Promise.all([
+    listWorldBookEntries(ctx, { ...worldBookContext, contextOnly: true }),
+    listWorldBookEntries(ctx)
+  ]);
+
   return {
     app: {
       name: "Hana Tavern",
@@ -125,7 +142,10 @@ export async function buildV2BootData(ctx = {}) {
     chats,
     activeChat: normalizeChatForClient(activeChat, settings),
     activeRoom: normalizeRoomForClient(activeRoom, settings),
-    roomMembers: roomMembers.map(normalizeCharacterForClient)
+    roomMembers: roomMembers.map(normalizeCharacterForClient),
+    worldBookEntries,
+    worldBookTotalCount: allWorldBookEntries.length,
+    worldBookContext
   };
 }
 
