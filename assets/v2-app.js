@@ -386,7 +386,12 @@
   function renderAmbientBackgroundLayer() {
     var mode = currentMode();
     var src = mode === "room" ? roomAmbientBackgroundUrl(boot.activeRoom) : (boot.activeCharacter ? avatarUrl(boot.activeCharacter, "character") : "");
-    return '<div class="chat-ambient-backdrop" aria-hidden="true">' + renderImageAmbient(mode === "room" ? "room" : "avatar", src) + '<div class="chat-ambient-glow"></div></div>';
+    return '<div class="chat-ambient-backdrop" aria-hidden="true">' +
+      '<div class="chat-ambient-base"></div>' +
+      renderImageAmbient(mode === "room" ? "room" : "avatar", src) +
+      '<div class="chat-glass-mask"></div>' +
+      '<div class="chat-ambient-vignette"></div>' +
+      '<div class="chat-ambient-glow"></div></div>';
   }
   function avatar(entity, cls, kind) {
     entity = entity || {};
