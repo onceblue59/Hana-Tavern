@@ -131,6 +131,99 @@ function makeMessages(count, prefix = "消息") {
 }
 
 
+
+// ── maybeAutoSummarizeChat: refetches latest file before writing contextMemory ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "并发概要角色", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4,
+    autoSummaryMessageThreshold: 20
+  }, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "旧概要：并发测试。" },
+    messages: makeMessages(20, "并发单聊")
+  }, ctx);
+  const staleSnapshot = await getChat(chat.id, ctx);
+
+  await withMockFetch(async () => {
+    const latest = await getChat(chat.id, ctx);
+    await writeChat({
+      ...latest,
+      messages: [
+        ...(latest.messages || []),
+        { id: "late-user", role: "user", content: "模型生成期间新增的单聊消息" }
+      ]
+    }, ctx);
+    return new Response(JSON.stringify({ choices: [{ message: { content: "并发自动概要：只压缩到第16条。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await maybeAutoSummarizeChat(staleSnapshot, settings, ctx);
+    assert.equal(result.skipped, false);
+  });
+
+  const saved = await getChat(chat.id, ctx);
+  assert.equal(saved.contextMemory.storySummary, "并发自动概要：只压缩到第16条。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 16);
+  assert.equal(saved.messages.length, 21, "auto summary must not overwrite messages appended while the model was running");
+  assert.equal(saved.messages.at(-1).content, "模型生成期间新增的单聊消息");
+  console.log("  maybeAutoSummarizeChat preserves concurrent messages: ok");
+}
+
+// ── maybeAutoSummarizeRoom: refetches latest room before writing contextMemory ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const charA = await createCharacter({ name: "并发房间A", prompt: "测试" }, ctx);
+  const charB = await createCharacter({ name: "并发房间B", prompt: "测试" }, ctx);
+  const room = await createRoom({ title: "并发概要房间", memberIds: [charA.id, charB.id] }, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4,
+    autoSummaryMessageThreshold: 20
+  }, ctx);
+  await writeRoom({
+    ...room,
+    mode: "round_robin",
+    nextSpeakerId: charB.id,
+    contextMemory: { storySummary: "旧房间概要：并发测试。" },
+    messages: makeMessages(20, "并发房间")
+  }, ctx);
+  const staleSnapshot = await getRoom(room.id, ctx);
+  const members = await getRoomMembers(staleSnapshot, ctx);
+
+  await withMockFetch(async () => {
+    const latest = await getRoom(room.id, ctx);
+    await writeRoom({
+      ...latest,
+      mode: "called",
+      nextSpeakerId: charA.id,
+      messages: [
+        ...(latest.messages || []),
+        { id: "late-room", role: "user", speakerId: "__user", speakerName: "你", content: "模型生成期间新增的房间消息" }
+      ]
+    }, ctx);
+    return new Response(JSON.stringify({ choices: [{ message: { content: "房间并发自动概要：只压缩到第16条。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await maybeAutoSummarizeRoom(staleSnapshot, members, settings, ctx);
+    assert.equal(result.skipped, false);
+  });
+
+  const saved = await getRoom(room.id, ctx);
+  assert.equal(saved.contextMemory.storySummary, "房间并发自动概要：只压缩到第16条。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 16);
+  assert.equal(saved.messages.length, 21, "room auto summary must not overwrite messages appended while the model was running");
+  assert.equal(saved.messages.at(-1).content, "模型生成期间新增的房间消息");
+  assert.equal(saved.mode, "called", "room state changed during summary must be preserved");
+  assert.equal(saved.nextSpeakerId, charA.id);
+  console.log("  maybeAutoSummarizeRoom preserves concurrent room state: ok");
+}
+
 // ── maybeAutoSummarizeChat: empty model response skips without throwing or advancing boundary ──
 {
   const ctx = await createTestCtx();
