@@ -126,6 +126,31 @@
     }]);
   }
 
+  function triggerFileDownload(url, fileName) {
+    var frameName = "hana_tavern_download_" + Date.now() + "_" + Math.random().toString(16).slice(2);
+    var frame = document.createElement("iframe");
+    frame.name = frameName;
+    frame.style.display = "none";
+    frame.setAttribute("aria-hidden", "true");
+    document.body.appendChild(frame);
+
+    var a = document.createElement("a");
+    a.href = url;
+    a.target = frameName;
+    a.download = fileName || "download";
+    a.rel = "noopener";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function(){ try { frame.remove(); } catch (_) {} }, 60000);
+  }
+  function triggerCharacterExportDownload(characterId, format, fileName) {
+    var url = routeUrl("/character-export/" + encodeURIComponent(characterId) + "/" + encodeURIComponent(format || "json") + "?v=" + encodeURIComponent(Date.now()));
+    triggerFileDownload(url, fileName);
+    return "server-download";
+  }
+
 
   function loadImage(src) {
     return new Promise(function(resolve, reject){
@@ -348,8 +373,15 @@
   function renderImageAmbient(kind, src) {
     if (!src) return "";
     var cls = kind === "room" ? "chat-room-ambient" : "chat-avatar-ambient";
-    return '<div class="chat-image-ambient ' + cls + '" style="--ambient-image: url(&quot;' + attr(src) + '&quot;)">' +
-      '<span class="ambient-main"></span><span class="ambient-shard s1"></span><span class="ambient-shard s2"></span><span class="ambient-shard s3"></span><span class="ambient-shard s4"></span><span class="ambient-shard s5"></span></div>';
+    var image = '<img alt="" src="' + attr(src) + '" loading="eager" decoding="async">';
+    return '<div class="chat-image-ambient ' + cls + '">' +
+      '<span class="ambient-main">' + image + '</span>' +
+      '<span class="ambient-shard s1">' + image + '</span>' +
+      '<span class="ambient-shard s2">' + image + '</span>' +
+      '<span class="ambient-shard s3">' + image + '</span>' +
+      '<span class="ambient-shard s4">' + image + '</span>' +
+      '<span class="ambient-shard s5">' + image + '</span>' +
+      '</div>';
   }
   function renderAmbientBackgroundLayer() {
     var mode = currentMode();
@@ -1852,19 +1884,8 @@
         var payload = characterExportPayload(ch);
         var baseName = safeFileName(payload.name || payload.id, "character");
         try {
-          var result;
-          if (format === "png") {
-            result = await saveBlobProduced(baseName + ".png", function(){ return characterPngBlob(ch, payload); }, [{ description: "PNG 角色卡", accept: { "image/png": [".png"] } }]);
-          } else {
-            result = await saveJson(baseName + ".json", payload);
-          }
-          if (result === "picker") {
-            ui.characterExportStatus = "已保存。";
-          } else if (result === "download") {
-            ui.characterExportStatus = "已触发下载，请查看浏览器 / Hana 下载目录。";
-          } else if (result === "cancelled") {
-            ui.characterExportStatus = "已取消。";
-          }
+          triggerCharacterExportDownload(characterId, format === "png" ? "png" : "json", baseName + (format === "png" ? ".png" : ".json"));
+          ui.characterExportStatus = "已请求导出下载，请查看 Hana / 浏览器下载目录。";
         } catch (error) {
           showError(error);
           return;
@@ -1919,7 +1940,7 @@
             fd.set("backgroundFile", ambient.blob, ambient.fileName);
             mergeActionState(await pageAction("save-room-background", fd));
             ui.tab = "rooms";
-            render();
+            await reload();
           });
         });
       }
@@ -1931,7 +1952,7 @@
         run(async function(){
           mergeActionState(await pageAction("remove-room-background", { roomId: boot.activeRoom && boot.activeRoom.id || "" }));
           ui.tab = "rooms";
-          render();
+          await reload();
         });
       });
     });

@@ -4,6 +4,7 @@ const { join } = await import("node:path");
 const { field } = await import("./utils.js");
 const { saveAvatarBuffer, saveAvatarFile, saveBackgroundFile, isPng, extractAvatarFromZip } = await import("./utils.js");
 const { createChat, ensureChatForCharacter, deleteChat, listChatsForCharacter } = await import("../../lib/chats.js");
+const { buildCharacterExportPayload, safeExportFileName } = await import("../../lib/character-export.js");
 
 export const actions = new Set([
   "list-characters",
@@ -211,30 +212,8 @@ export async function handleCharacterAction(action, body, ctx = {}) {
     const characterId = field(body, "characterId") || field(body, "id");
     const character = await getCharacter(characterId, ctx);
     if (!character) throw new Error("角色不存在。");
-    const exportData = {
-      kind: "CharacterCard",
-      version: Number(character.version) || 1,
-      id: character.id || "",
-      name: character.name || "",
-      userIdentity: character.userIdentity || "",
-      prompt: character.prompt || "",
-      greeting: character.greeting || "",
-      scenario: character.scenario || "",
-      exampleDialogue: character.exampleDialogue || "",
-      creatorNotes: character.creatorNotes || "",
-      tags: Array.isArray(character.tags) ? character.tags : [],
-      avatarPath: character.avatarPath || "",
-      avatarUpdatedAt: character.avatarUpdatedAt || "",
-      backgroundPath: character.backgroundPath || "",
-      backgroundBlur: Number(character.backgroundBlur) || 0,
-      createdAt: character.createdAt || "",
-      updatedAt: character.updatedAt || "",
-      exportedAt: new Date().toISOString()
-    };
-    const safeName = String(character.name || character.id || "character").trim()
-      .replace(/[\\\/:*?"<>|]+/g, "-")
-      .replace(/\s+/g, "_")
-      .slice(0, 60) || "character";
+    const exportData = buildCharacterExportPayload(character);
+    const safeName = safeExportFileName(character.name || character.id, "character");
     return { type: "ajax-ok", data: { character: exportData, fileName: `${safeName}.json` } };
   }
 

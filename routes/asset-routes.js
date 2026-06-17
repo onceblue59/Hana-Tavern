@@ -2,6 +2,7 @@
 
 const { readSettings, paths } = await import("../lib/store.js");
 const { getCharacter } = await import("../lib/characters.js");
+const { characterExportJsonBuffer, characterExportPngBuffer, safeExportFileName } = await import("../lib/character-export.js");
 const { getRoom } = await import("../lib/rooms.js");
 const { readFile } = await import("node:fs/promises");
 const { basename, join } = await import("node:path");
@@ -39,6 +40,32 @@ export default function registerAssetRoutes(app, ctx = {}) {
       const buf = await readFile(p);
       return new Response(new Uint8Array(buf), { status: 200, headers: { "Content-Type": imageContentType(p), "Cache-Control": "no-store" } });
     } catch (e) { return c.body(null, 404); }
+  });
+
+  app.get("/character-export/:charId/:format", async (c) => {
+    const charId = c.req.param("charId");
+    const format = String(c.req.param("format") || "json").toLowerCase();
+    if (format !== "json" && format !== "png") return c.body("Unsupported export format", 400);
+    const character = await getCharacter(charId, ctx);
+    if (!character) return c.body("Character not found", 404);
+    const safeName = safeExportFileName(character.name || character.id, "character");
+    const fileName = `${safeName}.${format}`;
+    try {
+      const body = format === "png"
+        ? await characterExportPngBuffer(character, ctx)
+        : characterExportJsonBuffer(character);
+      return new Response(new Uint8Array(body), {
+        status: 200,
+        headers: {
+          "Content-Type": format === "png" ? "image/png" : "application/json; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${encodeURIComponent(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+          "Cache-Control": "no-store"
+        }
+      });
+    } catch (error) {
+      ctx.log?.error?.("[tavern] character export failed", error?.stack || error?.message || String(error));
+      return c.body("Character export failed", 500);
+    }
   });
 
   app.get("/room-background/:roomId", async (c) => {
