@@ -289,7 +289,7 @@
     var chatId = target.type === "single" ? (target.chatId || "") : "";
     var roomId = target.type === "room" ? (target.roomId || "") : "";
     var members = boot.roomMembers || [];
-    var speaker = isUser ? null : (byId(members, message.speakerId) || boot.activeCharacter || {});
+    var speaker = isUser ? null : (mode === "room" ? (byId(members, message.speakerId) || { name: message.speakerName || "未知角色" }) : (byId(members, message.speakerId) || boot.activeCharacter || {}));
     var name = isUser ? ((boot.settings && boot.settings.userName) || message.speakerName || "你") : (message.speakerName || speaker.name || "角色");
     var pending = String(message.id || "").indexOf("pending-") === 0 || message.status === "pending" || message.status === "streaming";
     var hasText = messageText(message).trim().length > 0;
@@ -333,7 +333,7 @@
         '</div>';
     }
     var rowClass = "message-row" + (isUser ? " user" : " assistant") + (pending ? " pending" : "") + (isEditing ? " editing" : "");
-    return '<div class="' + rowClass + '" data-msg-id="' + attr(message.id || "") + '">' +
+    return '<div class="' + rowClass + '" data-msg-id="' + attr(message.id || "") + '" data-speaker-id="' + attr(message.speakerId || "") + '">' +
       (isUser ? '' : avatar(speaker, "", "character")) +
       '<div class="message-wrapper"><article class="message' + (isUser ? ' user' : ' assistant') + (message.error ? ' error' : '') + '">' +
       (!isUser && mode === "room" ? '<div class="message-speaker">' + h(name) + '</div>' : '') +
@@ -942,14 +942,14 @@
     var roomId = activeRoomId();
     var requestId = makeRequestId("room-stream");
     var current = extra.targetSpeakerId ? roomMemberById(extra.targetSpeakerId) : roomCurrentSpeaker();
-    var pending = { id: "pending-room-" + Date.now(), role: "assistant", speakerId: (current && current.id) || extra.targetSpeakerId || (boot.activeRoom && boot.activeRoom.currentSpeakerId) || "", speakerName: current && current.name || "角色", content: "", displayContent: "", status: "pending" };
+    var pending = { id: "pending-room-" + Date.now(), type: "message", role: "assistant", speakerId: (current && current.id) || extra.targetSpeakerId || (boot.activeRoom && boot.activeRoom.currentSpeakerId) || "", speakerName: current && current.name || "角色", content: "", displayContent: "", status: "pending" };
     appendLocalMessage(pending, "room"); render();
     var accumulated = "";
     await readSse("generate-room-reply-stream", Object.assign({ roomId: roomId, requestId: requestId, forceContinue: force ? "1" : "" }, extra), function(event, data){
       if (!isStillActiveRoom(roomId)) return;
       if (event === "delta") { accumulated += data.text || ""; var row = app.querySelector('[data-msg-id="' + pending.id + '"] .message-content'); if (row) row.innerHTML = renderContent(accumulated); scrollDown(true); }
       else if (event === "final") { if (data.roomId && data.roomId !== roomId) return; removePending(pending.id, "room"); appendLocalMessage(data.message, "room"); if (data.renderContext) boot.renderContext = data.renderContext; render(); scrollDown(true); }
-      else if (event === "error") { removePending(pending.id, "room"); appendLocalMessage({ id: pending.id + "-error", role: "assistant", speakerId: pending.speakerId, speakerName: pending.speakerName, content: data.error || "Stream failed.", error: true }, "room"); render(); }
+      else if (event === "error") { removePending(pending.id, "room"); appendLocalMessage({ id: pending.id + "-error", type: "message", role: "assistant", speakerId: pending.speakerId, speakerName: pending.speakerName, content: data.error || "Stream failed.", error: true }, "room"); render(); }
     });
     try { await reload(); } catch (_) {}
   }

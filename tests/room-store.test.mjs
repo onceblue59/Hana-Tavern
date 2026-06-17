@@ -6,9 +6,10 @@ import os from "node:os";
 import path from "node:path";
 
 import {
-  createRoom, getRoom, listRooms, deleteRoom,
+  createRoom, getRoom, listRooms, deleteRoom, writeRoom,
   appendRoomMessage, replaceRoomMessage, findLastAssistantMessage,
-  buildRoomSummary, listRoomSummaries, getRoomMembers, normalizeMemberIds
+  buildRoomSummary, listRoomSummaries, getRoomMembers, normalizeMemberIds,
+  ROOM_UNKNOWN_ASSISTANT_SPEAKER_ID
 } from "../lib/rooms.js";
 import { createCharacter } from "../lib/characters.js";
 import { ensureStore, readJson } from "../lib/store.js";
@@ -71,6 +72,7 @@ let room;
   });
 
   assert.equal(updated.messages.length, 1);
+  assert.equal(msg1.type, "message");
   assert.equal(msg1.role, "user");
   assert.equal(msg1.content, "大家好");
   assert.equal(msg1.speakerId, "__user");
@@ -84,8 +86,10 @@ let room;
   });
 
   assert.equal(updated2.messages.length, 2);
+  assert.equal(msg2.type, "message");
   assert.equal(msg2.role, "assistant");
   assert.equal(msg2.speakerId, charA.id);
+  assert.equal(msg2.speakerName, charA.name);
   assert.equal(msg2.content, "欢迎来到房间！");
 
   // Verify persisted
@@ -112,8 +116,11 @@ let room;
 
   assert.equal(updated.messages.length, room.messages.length, "message count unchanged");
   const replaced = updated.messages[updated.messages.length - 1];
+  assert.equal(replaced.type, "message");
   assert.equal(replaced.content, "（新版本）欢迎来到房间！");
   assert.equal(replaced.id, lastMsg.id, "same message id");
+  assert.equal(replaced.speakerId, charA.id, "replace preserves explicit speakerId");
+  assert.equal(replaced.speakerName, charA.name, "replace preserves explicit speakerName");
   assert.ok(Array.isArray(replaced.allVersions), "room assistant message has allVersions after replace");
   assert.ok(replaced.allVersions.length >= 2, "room assistant message keeps old and new versions");
   assert.equal(replaced.allVersions[replaced.allVersions.length - 1], replaced.content, "latest room version matches content");
@@ -125,6 +132,35 @@ let room;
   room = updated;
 
   console.log("  replaceRoomMessage: ok");
+}
+
+
+// ── writeRoom normalizes legacy room messages ──
+{
+  const legacyRoom = await createRoom({ title: "旧消息规范化", memberIds: [charA.id, charB.id] }, ctx);
+  const normalized = await writeRoom({
+    ...legacyRoom,
+    messages: [
+      { id: "legacy-user", role: "user", content: "旧用户消息" },
+      { id: "legacy-ai", role: "assistant", content: "旧 AI 消息", speakerName: "历史角色名" }
+    ],
+    chatSessions: [{
+      id: "archived",
+      title: "归档",
+      messages: [{ id: "archived-ai", role: "assistant", content: "归档 AI" }]
+    }]
+  }, ctx);
+
+  assert.equal(normalized.messages[0].type, "message");
+  assert.equal(normalized.messages[0].speakerId, "__user");
+  assert.equal(normalized.messages[0].speakerName, "你");
+  assert.equal(normalized.messages[1].type, "message");
+  assert.equal(normalized.messages[1].speakerId, ROOM_UNKNOWN_ASSISTANT_SPEAKER_ID);
+  assert.equal(normalized.messages[1].speakerName, "历史角色名", "speakerName is preserved but never reverse-mapped to a member id");
+  assert.equal(normalized.chatSessions[0].messages[0].speakerId, ROOM_UNKNOWN_ASSISTANT_SPEAKER_ID);
+  assert.equal(normalized.chatSessions[0].messages[0].speakerName, "未知角色");
+
+  console.log("  writeRoom message normalization: ok");
 }
 
 // ── findLastAssistantMessage ──
