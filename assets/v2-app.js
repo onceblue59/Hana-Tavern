@@ -481,7 +481,6 @@
           '<span class="room-card-avatars"><span class="avatar-stack">' + avatarStack(members, '', 'tiny') + '</span></span>' +
           '<span class="room-card-body"><span class="room-name">' + h(title) + '</span><span class="room-sub">' + h(sub) + '</span></span>' +
         '</button>' +
-        '<button type="button" class="room-x" data-delete-room="' + attr(room.id) + '" title="删除房间">×</button>' +
       '</div>';
     }).join("") + '</div>';
   }
@@ -1024,6 +1023,7 @@
     if (backdrop) backdrop.addEventListener("click", function(e){ if (e.target === backdrop) { ui.modal = null; render(); } });
 
     app.querySelectorAll("[data-toggle-composer-menu]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.composerMenuOpen = !ui.composerMenuOpen; render(); }); });
+    app.querySelectorAll(".composer-popup").forEach(function(menu){ menu.addEventListener("click", function(e){ e.stopPropagation(); }); });
     app.querySelectorAll("[data-set-input-mode]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.inputMode = btn.dataset.setInputMode === "narration" ? "narration" : "character"; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-open-context-memory]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "context-memory" }; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-open-new-act]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "new-act" }; ui.composerMenuOpen = false; render(); }); });
@@ -1435,8 +1435,15 @@
 
     var menu = app.querySelector(".plus-menu");
     if (menu) menu.addEventListener("click", function(e){ e.stopPropagation(); });
-    document.onclick = function(){
-      if (ui.charMenu) { ui.charMenu = false; render(); }
+    document.onclick = function(e){
+      var target = e && e.target;
+      var changed = false;
+      if (ui.charMenu) { ui.charMenu = false; changed = true; }
+      if (ui.composerMenuOpen && !(target && target.closest && target.closest(".composer-tools"))) {
+        ui.composerMenuOpen = false;
+        changed = true;
+      }
+      if (changed) render();
     };
   }
 

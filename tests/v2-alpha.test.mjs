@@ -175,6 +175,22 @@ async function text(res) {
 
 {
   const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+  const css = await fs.readFile(path.join(pluginDir, "assets", "v2-style.css"), "utf8");
+  const roomListStart = js.indexOf("function renderRoomList()");
+  const roomListEnd = js.indexOf("function renderRoomsLeft()");
+  const roomListBlock = js.slice(roomListStart, roomListEnd);
+  assert.ok(roomListStart >= 0 && roomListEnd > roomListStart, "room list render block is present");
+  assert.ok(!roomListBlock.includes("data-delete-room="), "left room list does not render quick delete buttons");
+  assert.ok(!roomListBlock.includes("room-x"), "left room list does not render x delete control");
+  assert.ok(js.includes('data-delete-room-confirm="'), "room deletion remains in room management confirm flow");
+  assert.ok(css.includes(".room-list-card { display: grid; grid-template-columns: minmax(0, 1fr);"), "room list card no longer reserves quick-delete column");
+  assert.ok(css.includes(".composer-popup { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; width: 216px;"), "composer popup uses compact width");
+  assert.ok(js.includes('ui.composerMenuOpen && !(target && target.closest && target.closest(".composer-tools"))'), "composer popup closes when clicking outside");
+  console.log("  Room list and composer menu UX guard: ok");
+}
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
   const editStart = js.indexOf('var f = app.querySelector("[data-edit-message-form]")');
   const editEnd = js.indexOf('var f = app.querySelector("[data-save-settings]")');
   const editBlock = js.slice(editStart, editEnd);
