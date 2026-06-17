@@ -59,7 +59,9 @@
     composerMenuOpen: false,
     inputMode: "character",
     pendingActDivider: null,
-    roomGeneration: null
+    roomGeneration: null,
+    characterExportMenuId: "",
+    characterExportStatus: ""
   };
 
   function h(value) {
@@ -79,8 +81,7 @@
     var name = String(value || fallback || "character").trim() || "character";
     return name.replace(/[\\\/:*?"<>|]+/g, "-").replace(/\s+/g, "_").slice(0, 60) || "character";
   }
-  function downloadJson(fileName, payload) {
-    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+  function downloadBlob(fileName, blob) {
     var url = URL.createObjectURL(blob);
     var a = document.createElement("a");
     a.href = url;
@@ -89,6 +90,189 @@
     a.click();
     a.remove();
     setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+  }
+  async function saveBlob(fileName, blob, pickerTypes) {
+    return saveBlobProduced(fileName, function(){ return blob; }, pickerTypes);
+  }
+  async function saveBlobProduced(fileName, createBlob, pickerTypes) {
+    if (window.showSaveFilePicker) {
+      try {
+        var handle = await window.showSaveFilePicker({ suggestedName: fileName, types: pickerTypes || [] });
+        var blob = await createBlob();
+        var writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        return "picker";
+      } catch (error) {
+        if (error && error.name === "AbortError") return "cancelled";
+      }
+    }
+    var fallbackBlob = await createBlob();
+    downloadBlob(fileName, fallbackBlob);
+    return "download";
+  }
+  function downloadJson(fileName, payload) {
+    downloadBlob(fileName, new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" }));
+  }
+  async function saveJson(fileName, payload) {
+    return saveBlob(fileName, new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" }), [{
+      description: "JSON 文件",
+      accept: { "application/json": [".json"] }
+    }]);
+  }
+
+
+  function loadImage(src) {
+    return new Promise(function(resolve, reject){
+      if (!src) return resolve(null);
+      var img = new Image();
+      img.onload = function(){ resolve(img); };
+      img.onerror = function(){ resolve(null); };
+      img.src = src;
+    });
+  }
+  function canvasBlob(canvas, type) {
+    return new Promise(function(resolve, reject){
+      canvas.toBlob(function(blob){ blob ? resolve(blob) : reject(new Error("PNG 生成失败。")); }, type || "image/png");
+    });
+  }
+  function writeWrappedText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
+    var source = String(text || "").replace(/\s+/g, " ").trim();
+    if (!source) return y;
+    var chars = Array.from(source);
+    var line = "";
+    var lines = [];
+    for (var i = 0; i < chars.length; i += 1) {
+      var test = line + chars[i];
+      if (ctx.measureText(test).width > maxWidth && line) {
+        lines.push(line);
+        line = chars[i];
+        if (lines.length >= maxLines) break;
+      } else {
+        line = test;
+      }
+    }
+    if (lines.length < maxLines && line) lines.push(line);
+    lines.slice(0, maxLines).forEach(function(item, index){
+      var out = item;
+      if (index === maxLines - 1 && lines.length >= maxLines && i < chars.length) out = out.replace(/.$/, "…");
+      ctx.fillText(out, x, y + index * lineHeight);
+    });
+    return y + Math.min(lines.length, maxLines) * lineHeight;
+  }
+  function crc32(bytes) {
+    if (!crc32.table) {
+      crc32.table = [];
+      for (var n = 0; n < 256; n += 1) {
+        var c = n;
+        for (var k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        crc32.table[n] = c >>> 0;
+      }
+    }
+    var crc = 0xffffffff;
+    for (var i = 0; i < bytes.length; i += 1) crc = crc32.table[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+  function concatBytes(parts) {
+    var size = parts.reduce(function(total, part){ return total + part.length; }, 0);
+    var out = new Uint8Array(size);
+    var offset = 0;
+    parts.forEach(function(part){ out.set(part, offset); offset += part.length; });
+    return out;
+  }
+  function pngChunk(type, data) {
+    var typeBytes = new TextEncoder().encode(type);
+    var out = new Uint8Array(12 + data.length);
+    var view = new DataView(out.buffer);
+    view.setUint32(0, data.length);
+    out.set(typeBytes, 4);
+    out.set(data, 8);
+    view.setUint32(8 + data.length, crc32(concatBytes([typeBytes, data])));
+    return out;
+  }
+  function embedPngTextChunk(buffer, keyword, text) {
+    var bytes = new Uint8Array(buffer);
+    var typeDecoder = new TextDecoder("latin1");
+    var offset = 8;
+    while (offset + 12 <= bytes.length) {
+      var view = new DataView(bytes.buffer, bytes.byteOffset + offset, 8);
+      var length = view.getUint32(0);
+      var type = typeDecoder.decode(bytes.slice(offset + 4, offset + 8));
+      if (type === "IEND") {
+        var data = concatBytes([new TextEncoder().encode(keyword), new Uint8Array([0]), new TextEncoder().encode(text)]);
+        return new Blob([bytes.slice(0, offset), pngChunk("tEXt", data), bytes.slice(offset)], { type: "image/png" });
+      }
+      offset += 12 + length;
+    }
+    return new Blob([bytes], { type: "image/png" });
+  }
+  async function characterPngBlob(character, payload) {
+    var canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 900;
+    var ctx = canvas.getContext("2d");
+    var gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    gradient.addColorStop(0, "#19182a");
+    gradient.addColorStop(.55, "#211323");
+    gradient.addColorStop(1, "#140e15");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "rgba(135,128,242,.18)";
+    ctx.beginPath();
+    ctx.arc(96, 120, 210, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(151,64,110,.16)";
+    ctx.beginPath();
+    ctx.arc(545, 690, 260, 0, Math.PI * 2);
+    ctx.fill();
+
+    var img = await loadImage(avatarUrl(character, "character"));
+    if (img) {
+      var box = 292;
+      var x = (canvas.width - box) / 2;
+      var y = 86;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, y, box, box, 36);
+      ctx.clip();
+      var scale = Math.max(box / img.width, box / img.height);
+      var dw = img.width * scale;
+      var dh = img.height * scale;
+      ctx.drawImage(img, x + (box - dw) / 2, y + (box - dh) / 2, dw, dh);
+      ctx.restore();
+      ctx.strokeStyle = "rgba(255,255,255,.28)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, box, box, 36);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = "rgba(255,255,255,.10)";
+      ctx.beginPath();
+      ctx.roundRect(174, 86, 292, 292, 36);
+      ctx.fill();
+      ctx.fillStyle = "#f0edf8";
+      ctx.font = "800 92px Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(Array.from(character.name || "?")[0] || "?", 320, 265);
+    }
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f4efff";
+    ctx.font = "800 42px Inter, sans-serif";
+    ctx.fillText(character.name || "未命名角色", 320, 450);
+    ctx.fillStyle = "rgba(240,237,248,.72)";
+    ctx.font = "22px Inter, sans-serif";
+    ctx.fillText("Hana Tavern Character Card", 320, 488);
+    ctx.textAlign = "left";
+    ctx.font = "22px Inter, sans-serif";
+    ctx.fillStyle = "rgba(240,237,248,.82)";
+    writeWrappedText(ctx, character.greeting || character.prompt || "", 74, 560, 492, 34, 7);
+    ctx.fillStyle = "rgba(167,159,248,.84)";
+    ctx.font = "18px Inter, sans-serif";
+    ctx.fillText("Embedded JSON metadata · 可重新导入", 74, 828);
+
+    var base = await canvasBlob(canvas, "image/png");
+    return embedPngTextChunk(await base.arrayBuffer(), "chara", characterExportJson(payload));
   }
 
   function routeUrl(path) {
@@ -127,7 +311,10 @@
     return routeUrl("/background/" + encodeURIComponent(character.id) + "?v=" + encodeURIComponent(character.backgroundUpdatedAt || character.updatedAt || character.backgroundPath || ""));
   }
   function renderAmbientBackgroundLayer() {
-    return '<div class="chat-ambient-backdrop" aria-hidden="true"><div class="chat-ambient-glow"></div></div>';
+    var ch = currentContextCharacter();
+    var src = ch ? avatarUrl(ch, "character") : "";
+    var shards = src ? '<div class="chat-avatar-ambient" style="--avatar-bg: url(&quot;' + attr(src) + '&quot;)"><span></span><span></span><span></span><span></span><span></span></div>' : '';
+    return '<div class="chat-ambient-backdrop" aria-hidden="true">' + shards + '<div class="chat-ambient-glow"></div></div>';
   }
   function avatar(entity, cls, kind) {
     entity = entity || {};
@@ -916,7 +1103,10 @@
     var deleteButton = !isNew && ch.id
       ? '<button type="button" class="button danger character-delete-btn' + (deletePending ? ' confirm-delete' : '') + '" data-delete-character="' + attr(ch.id) + '">' + (deletePending ? '确认删除' : '删除角色') + '</button>'
       : '';
-    var exportInline = !isNew && ch.id ? '<button type="button" class="upload-line upload-action" data-export-character="' + attr(ch.id) + '">▣ 导出角色卡</button>' : '';
+    var exportOpen = !isNew && ch.id && ui.characterExportMenuId === ch.id;
+    var exportStatus = exportOpen && ui.characterExportStatus ? '<span class="character-export-status">' + h(ui.characterExportStatus) + '</span>' : '';
+    var exportInline = !isNew && ch.id ? '<div class="character-export-wrap"><button type="button" class="upload-line upload-action" data-toggle-character-export="' + attr(ch.id) + '" aria-expanded="' + (exportOpen ? 'true' : 'false') + '">▣ 导出角色卡</button>' +
+      (exportOpen ? '<div class="character-export-menu"><button type="button" data-export-character-file="' + attr(ch.id) + '" data-export-format="json">导出 JSON 文件</button><button type="button" data-export-character-file="' + attr(ch.id) + '" data-export-format="png">导出 PNG 文件</button></div>' + exportStatus : '') + '</div>' : '';
     return '<section class="inspector-section character-editor"><form ' + actionAttr + '>' +
       '<div class="editor-title-row">' + (isNew ? '<div class="avatar large initial">?</div>' : avatar(ch, "large", "character")) + '<strong>' + h(title) + '</strong></div>' +
       '<div class="editor-upload-row"><label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="avatarFile" accept="image/*"></label>' + exportInline + '</div>' + hidden +
@@ -1572,42 +1762,48 @@
       var f = app.querySelector("[data-save-character]");
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); if (!fd.get("id") && !fd.get("characterId") && boot.activeCharacter && boot.activeCharacter.id) fd.set("id", boot.activeCharacter.id); run(async function(){ mergeActionState(await pageAction("save-character", fd)); ui.inspector = "character"; await reload(); }); });
     })();
-    app.querySelectorAll("[data-export-character]").forEach(function(btn){
+    app.querySelectorAll("[data-toggle-character-export]").forEach(function(btn){
       btn.addEventListener("click", function(e){
         e.preventDefault();
         e.stopPropagation();
-        var characterId = btn.dataset.exportCharacter;
-        var ch = byId(boot.characters || [], characterId) || (boot.activeCharacter && boot.activeCharacter.id === characterId ? boot.activeCharacter : null);
-        if (!ch) return showError(new Error("导出失败：角色不存在。"));
-        ui.modal = { type: "character-export", payload: characterExportPayload(ch) };
+        var characterId = btn.dataset.toggleCharacterExport;
+        ui.characterExportMenuId = ui.characterExportMenuId === characterId ? "" : characterId;
+        ui.characterExportStatus = "";
+        ui.charMenu = false;
         render();
       });
     });
-    ;(function(){
-      var copyBtn = app.querySelector("[data-copy-character-export]");
-      if (copyBtn) copyBtn.addEventListener("click", function(){
-        var textarea = app.querySelector("[data-character-export-json]");
-        var status = app.querySelector("[data-character-export-status]");
-        if (!textarea) return;
-        textarea.focus();
-        textarea.select();
-        var text = textarea.value || "";
-        var done = function(){ if (status) status.textContent = "已复制到剪贴板。"; };
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(done).catch(function(){
-            try { document.execCommand("copy"); done(); } catch (e) { if (status) status.textContent = "复制失败，请手动复制。"; }
-          });
-        } else {
-          try { document.execCommand("copy"); done(); } catch (e) { if (status) status.textContent = "复制失败，请手动复制。"; }
+    app.querySelectorAll(".character-export-menu").forEach(function(menu){ menu.addEventListener("click", function(e){ e.stopPropagation(); }); });
+    app.querySelectorAll("[data-export-character-file]").forEach(function(btn){
+      btn.addEventListener("click", async function(e){
+        e.preventDefault();
+        e.stopPropagation();
+        var characterId = btn.dataset.exportCharacterFile;
+        var format = btn.dataset.exportFormat || "json";
+        var ch = byId(boot.characters || [], characterId) || (boot.activeCharacter && boot.activeCharacter.id === characterId ? boot.activeCharacter : null);
+        if (!ch) return showError(new Error("导出失败：角色不存在。"));
+        var payload = characterExportPayload(ch);
+        var baseName = safeFileName(payload.name || payload.id, "character");
+        try {
+          setBusy(true);
+          var result;
+          if (format === "png") {
+            result = await saveBlobProduced(baseName + ".png", function(){ return characterPngBlob(ch, payload); }, [{ description: "PNG 角色卡", accept: { "image/png": [".png"] } }]);
+          } else {
+            result = await saveJson(baseName + ".json", payload);
+          }
+          if (result !== "cancelled") {
+            ui.characterExportStatus = result === "picker" ? "已保存。" : "已下载。";
+          }
+        } catch (error) {
+          showError(error);
+          return;
+        } finally {
+          setBusy(false);
         }
+        render();
       });
-      var downloadBtn = app.querySelector("[data-download-character-export]");
-      if (downloadBtn) downloadBtn.addEventListener("click", function(){
-        var modal = ui.modal || {};
-        var payload = modal.payload || {};
-        downloadJson(safeFileName(payload.name || payload.id, "character") + ".json", payload);
-      });
-    })();
+    });
     app.querySelectorAll("[data-delete-character]").forEach(function(btn){
       btn.addEventListener("click", function(e){
         e.preventDefault();
