@@ -290,6 +290,56 @@ let ctx, app, characterA, characterB, roomId;
   console.log("  POST /page v2-state room session preserved: ok");
 }
 
+// ── Test 6: room chat history windows are visible and restorable through /page ──
+
+{
+  const archiveFd = formData({
+    action: "new-room-chat",
+    ajax: "1",
+    roomId
+  });
+  const archiveRes = await app.request("http://localhost/page", { method: "POST", body: archiveFd });
+  assert.equal(archiveRes.status, 200, "new-room-chat status 200");
+  const archiveJson = await archiveRes.json();
+  assert.equal(archiveJson.ok, true, "new-room-chat ok");
+  assert.ok(archiveJson.data.actionData.archivedRoomChat, "archived room chat returned");
+  assert.equal(archiveJson.data.state.activeRoom.messages.length, 0, "current room window is empty after new-room-chat");
+  assert.equal(archiveJson.data.state.activeRoom.chatSessions.length, 1, "boot activeRoom exposes archived window");
+
+  const archivedId = archiveJson.data.state.activeRoom.chatSessions[0].id;
+  const currentFd = formData({
+    action: "send-room-message",
+    ajax: "1",
+    message: "第二幕当前房间消息"
+  });
+  const currentRes = await app.request("http://localhost/page", { method: "POST", body: currentFd });
+  assert.equal(currentRes.status, 200, "send second room message status 200");
+
+  const restoreOldRes = await app.request("http://localhost/page", {
+    method: "POST",
+    body: formData({ action: "select-room-chat", ajax: "1", roomId, roomChatId: archivedId })
+  });
+  assert.equal(restoreOldRes.status, 200, "select old room chat status 200");
+  const restoreOldJson = await restoreOldRes.json();
+  assert.equal(restoreOldJson.ok, true, "select old room chat ok");
+  assert.ok(restoreOldJson.data.state.activeRoom.messages[0].content.includes("大家好"), "old room window restored");
+  assert.equal(restoreOldJson.data.state.activeRoom.chatSessions.length, 1, "current window archived before restoring old one");
+
+  const currentWindowId = restoreOldJson.data.state.activeRoom.chatSessions[0].id;
+  const restoreCurrentRes = await app.request("http://localhost/page", {
+    method: "POST",
+    body: formData({ action: "select-room-chat", ajax: "1", roomId, roomChatId: currentWindowId })
+  });
+  assert.equal(restoreCurrentRes.status, 200, "select new room chat status 200");
+  const restoreCurrentJson = await restoreCurrentRes.json();
+  assert.equal(restoreCurrentJson.ok, true, "select new room chat ok");
+  assert.equal(restoreCurrentJson.data.state.activeRoom.messages[0].content, "第二幕当前房间消息", "new room window restored");
+
+  const persisted = await getRoom(roomId, ctx);
+  assert.equal(persisted.chatSessions.length, 1, "room chat sessions persist in room file");
+  console.log("  POST /page room chat history windows: ok");
+}
+
 // ── Cleanup ──
 
 restoreFetch();

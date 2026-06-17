@@ -746,11 +746,13 @@
       var actTargetHidden = currentMode() === "room"
         ? '<input type="hidden" name="roomId" value="' + attr(boot.activeRoom && boot.activeRoom.id || "") + '">'
         : '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">';
+      var actBusy = !!modal.busy;
+      var actStatus = modal.error ? ('<span class="form-error">' + h(modal.error) + '</span>') : h(modal.status || "");
       body = '<form class="modal-form new-act-form" data-advance-act>' + actTargetHidden +
         '<p class="modal-note">系统会先把' + h(scopeText) + '现有消息合并进故事概要，然后在聊天区插入一条居中的篇章分割线。完整历史仍然保留，但分割线之前的消息不再作为最近消息窗口进入后续 prompt。</p>' +
-        '<label>上一幕标题 / 分割线文字<input name="actTitle" maxlength="80" placeholder="例如：第一幕：酒馆风波"></label>' +
-        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary" data-advance-act-submit>总结旧剧情并开启下一幕</button></div>' +
-        '<span class="new-act-status" data-advance-act-status></span></form>';
+        '<label>上一幕标题 / 分割线文字<input name="actTitle" maxlength="80" placeholder="例如：第一幕：酒馆风波" value="' + attr(modal.actTitle || "") + '"></label>' +
+        '<div class="button-row"><button type="button" class="button" data-close-modal' + (actBusy ? ' disabled' : '') + '>取消</button><button class="button primary" data-advance-act-submit' + (actBusy ? ' disabled' : '') + '>' + (actBusy ? '正在总结并开启…' : '总结旧剧情并开启下一幕') + '</button></div>' +
+        '<span class="new-act-status" data-advance-act-status>' + actStatus + '</span></form>';
     } else if (modal.type === "chat-history") {
       title = "🗂️ 聊天记录";
       if (currentMode() === "room") {
@@ -1237,14 +1239,10 @@
         e.preventDefault();
         if (ui.busy) return;
         var fd = new FormData(e.currentTarget);
-        var submit = f.querySelector("[data-advance-act-submit]");
-        var status = f.querySelector("[data-advance-act-status]");
-        var originalText = submit ? submit.textContent : "";
+        var actTitle = String(fd.get("actTitle") || "");
         var mode = currentMode();
         var activeId = mode === "room" ? (boot.activeRoom && boot.activeRoom.id) : (boot.activeChat && boot.activeChat.id);
         var pendingText = "—— 正在总结上一幕并开启新篇章… ——";
-        if (submit) submit.textContent = "正在总结并开启…";
-        if (status) status.textContent = "正在压缩上一幕并写入篇章分割线，请等待结果返回。";
         ui.pendingActDivider = {
           type: mode,
           id: activeId || "",
@@ -1258,20 +1256,35 @@
             createdAt: new Date().toISOString()
           }
         };
-        ui.modal = null;
+        ui.modal = {
+          type: "new-act",
+          actTitle: actTitle,
+          busy: true,
+          status: "正在压缩上一幕并写入篇章分割线，请等待结果返回。"
+        };
         render();
-        setTimeout(function(){ scrollDown(true); }, 0);
-        run(async function(){
+        ui.error = "";
+        setBusy(true);
+        (async function(){
           try {
             mergeActionState(await pageAction("advance-act", fd));
             ui.pendingActDivider = null;
+            ui.modal = null;
             await reload();
             scrollDown(true);
-          } finally {
+          } catch (error) {
             ui.pendingActDivider = null;
-            if (submit) submit.textContent = originalText;
+            ui.modal = {
+              type: "new-act",
+              actTitle: actTitle,
+              error: error && (error.message || String(error)) || "新篇章开启失败。"
+            };
+            render();
+          } finally {
+            ui.busy = false;
+            setBusy(false);
           }
-        });
+        })();
       });
     })();
 

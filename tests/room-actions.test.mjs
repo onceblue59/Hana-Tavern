@@ -702,6 +702,32 @@ async function testSelectRoomChatRestoresArchivedWindow() {
 
 // ── Member management tests ──
 
+async function testRoomChatActionsUseCurrentSessionFallback() {
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const { room } = await setupRoom(ctx);
+
+  await handleAction({ action: "send-room-message", message: "currentSession fallback old room message", ajax: "1" }, ctx);
+  await writeState({ currentSession: { type: "room", id: room.id }, activeMode: "single", activeRoomId: null }, ctx);
+
+  const archiveResult = await handleAction({ action: "new-room-chat", ajax: "1" }, ctx);
+  assert.equal(archiveResult.type, "ajax-ok");
+  const archivedRoom = await getRoom(room.id, ctx);
+  assert.equal(archivedRoom.messages.length, 0);
+  assert.equal(archivedRoom.chatSessions.length, 1);
+
+  const archivedId = archivedRoom.chatSessions[0].id;
+  await writeState({ currentSession: { type: "room", id: room.id }, activeMode: "single", activeRoomId: null }, ctx);
+  const restoreResult = await handleAction({ action: "select-room-chat", roomChatId: archivedId, ajax: "1" }, ctx);
+  assert.equal(restoreResult.type, "ajax-ok");
+  const restored = await getRoom(room.id, ctx);
+  assert.equal(restored.messages[0].content, "currentSession fallback old room message");
+  const state = await readState(ctx);
+  assert.equal(state.currentSession.type, "room");
+  assert.equal(state.activeRoomId, room.id);
+  console.log("  room chat actions use currentSession fallback: ok");
+}
+
 async function testAddMemberAppendsToMemberIds() {
   const ctx = await createTestCtx();
   await ensureStore(ctx);
@@ -1080,6 +1106,7 @@ const tests = [
   // ── Room chat history windows ──
   testNewRoomChatArchivesCurrentMessages,
   testSelectRoomChatRestoresArchivedWindow,
+  testRoomChatActionsUseCurrentSessionFallback,
   // ── Member management ──
   testAddMemberAppendsToMemberIds,
   testAddMemberRejectsNonexistentCharacter,

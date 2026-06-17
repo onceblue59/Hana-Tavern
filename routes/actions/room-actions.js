@@ -679,7 +679,7 @@ export async function handleRoomAction(action, body, ctx = {}) {
   // ── new-room-chat: keep room/members, archive current window, then clear active messages ──
   if (action === "new-room-chat") {
     const state = await readState(ctx);
-    const roomId = field(body, "roomId") || state.activeRoomId;
+    const roomId = field(body, "roomId") || state.activeRoomId || (state.currentSession?.type === "room" ? state.currentSession.id : "");
     if (!roomId) throw new Error("参数不完整：roomId。");
     const room = await getRoom(roomId, ctx);
     if (!room) throw new Error("房间不存在。");
@@ -716,7 +716,7 @@ export async function handleRoomAction(action, body, ctx = {}) {
   // ── select-room-chat: restore an archived room chat window into the active room ──
   if (action === "select-room-chat") {
     const state = await readState(ctx);
-    const roomId = field(body, "roomId") || state.activeRoomId;
+    const roomId = field(body, "roomId") || state.activeRoomId || (state.currentSession?.type === "room" ? state.currentSession.id : "");
     const roomChatId = field(body, "roomChatId") || field(body, "sessionId");
     if (!roomId) throw new Error("参数不完整：roomId。");
     if (!roomChatId) throw new Error("参数不完整：roomChatId。");

@@ -202,6 +202,33 @@ async function text(res) {
 
 {
   const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+  const modalStart = js.indexOf('} else if (modal.type === "new-act")');
+  const modalEnd = js.indexOf('} else if (modal.type === "chat-history")');
+  const modalBlock = js.slice(modalStart, modalEnd);
+  assert.ok(modalStart >= 0 && modalEnd > modalStart, "new-act modal render block is present");
+  assert.ok(modalBlock.includes("modal.status"), "new-act modal renders action status");
+  assert.ok(modalBlock.includes("modal.error"), "new-act modal renders action errors");
+  assert.ok(modalBlock.includes("正在总结并开启…"), "new-act modal has loading button text");
+
+  const actStart = js.indexOf('var f = app.querySelector("[data-advance-act]")');
+  const actEnd = js.indexOf('var f = app.querySelector("[data-save-context-memory]")');
+  const actBlock = js.slice(actStart, actEnd);
+  assert.ok(actStart >= 0 && actEnd > actStart, "advance-act submit handler is present");
+  assert.ok(actBlock.includes('ui.modal = {'), "advance-act keeps modal state during submit");
+  assert.ok(actBlock.includes('busy: true'), "advance-act sets modal loading state");
+  assert.ok(actBlock.includes('正在压缩上一幕并写入篇章分割线，请等待结果返回。'), "advance-act shows in-modal progress text");
+  assert.ok(actBlock.includes('catch (error)'), "advance-act catches action failures locally");
+  assert.ok(actBlock.includes('error: error && (error.message || String(error))'), "advance-act writes errors back into the modal");
+  assert.doesNotMatch(
+    actBlock,
+    /ui\.modal = null;\s*render\(\);\s*setTimeout/,
+    "advance-act must not close the modal before the POST /page result"
+  );
+  console.log("  advance-act client feedback guard: ok");
+}
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
 
   // currentMessageTarget() must exist
   assert.ok(js.includes("function currentMessageTarget()"), "currentMessageTarget() exists");
