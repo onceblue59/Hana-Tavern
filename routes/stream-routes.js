@@ -14,14 +14,20 @@ import {
 } from "../lib/reply-service.js";
 import { applyRegexRules } from "../lib/rules.js";
 import { selectTargetSpeaker } from "../lib/group-chat.js";
-import { resolveWorldBookActivationForPrompt } from "../lib/world-book.js";
+import * as worldBook from "../lib/world-book.js";
 
 function sseEvent(event, data) {
   return `event: ${event}\ndata: ${JSON.stringify(data ?? {})}\n\n`;
 }
 
+async function resolveWorldBookActivationForPromptSafe(options = {}) {
+  return typeof worldBook.resolveWorldBookActivationForPrompt === "function"
+    ? worldBook.resolveWorldBookActivationForPrompt(options)
+    : null;
+}
+
 async function settingsWithSingleWorldBook(chat, character, settings = {}, ctx = {}, history = null) {
-  const activation = await resolveWorldBookActivationForPrompt({
+  const activation = await resolveWorldBookActivationForPromptSafe({
     ctx,
     settings,
     chat,
