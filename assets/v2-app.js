@@ -730,15 +730,15 @@
     var loadedBooks = loadedWorldBookIds().map(worldBookById).filter(Boolean);
     var availableBooks = books.filter(function(book){ return !loadedIds.has(String(book.id)); });
     var loadedMarkup = loadedBooks.length ? loadedBooks.map(function(book){
-      return '<div class="header-world-book-row loaded"><span>✓ ' + h(book.name || '未命名世界书') + '</span><button type="button" data-toggle-loaded-world-book="' + attr(book.id) + '">卸载</button></div>';
+      return '<div class="header-world-book-row loaded"><span>✓ ' + h(book.name || '未命名世界书') + '</span><button type="button" class="small-btn" data-toggle-loaded-world-book="' + attr(book.id) + '">卸载</button></div>';
     }).join('') : '<div class="header-world-book-empty">当前未加载世界书。</div>';
     var availableMarkup = availableBooks.length ? availableBooks.map(function(book){
-      return '<div class="header-world-book-row"><span>' + h(book.name || '未命名世界书') + '</span><button type="button" data-toggle-loaded-world-book="' + attr(book.id) + '">加载</button></div>';
+      return '<div class="header-world-book-row"><span>' + h(book.name || '未命名世界书') + '</span><button type="button" class="small-btn" data-toggle-loaded-world-book="' + attr(book.id) + '">加载</button></div>';
     }).join('') : '<div class="header-world-book-empty">没有更多可加载世界书。</div>';
     var menu = ui.worldBookMenuOpen ? '<div class="header-world-book-menu" data-world-book-header-menu>' +
       '<div class="header-world-book-section"><strong>当前加载 ' + h(loadedBooks.length) + ' 本</strong>' + loadedMarkup + '</div>' +
       '<div class="header-world-book-section"><strong>可加载世界书</strong>' + availableMarkup + '</div>' +
-      '<button type="button" class="header-world-book-library" data-open-world-book-library>打开世界书库</button>' +
+      '<button type="button" class="button block header-world-book-library" data-open-world-book-library>打开世界书库</button>' +
       '</div>' : '';
     return '<div class="header-world-book-wrap"><button type="button" class="header-world-book-btn' + (loadedBooks.length ? ' has-loaded' : '') + '" data-toggle-world-book-menu title="当前会话加载世界书">' + h(worldBookHeaderLabel()) + ' ▾</button>' + menu + '</div>';
   }
@@ -1832,7 +1832,7 @@
 
     app.querySelectorAll("[data-toggle-composer-menu]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.composerMenuOpen = !ui.composerMenuOpen; render(); }); });
     app.querySelectorAll("[data-toggle-world-book-menu]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.worldBookMenuOpen = !ui.worldBookMenuOpen; render(); }); });
-    app.querySelectorAll("[data-open-world-book-library]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.worldBookMenuOpen = false; ui.modal = { type: "world-book", view: "library" }; render(); }); });
+    app.querySelectorAll("[data-open-world-book-library]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.worldBookMenuOpen = false; ui.modal = { type: "world-book", view: "library" }; render(); }); });
     app.querySelectorAll(".composer-popup").forEach(function(menu){ menu.addEventListener("click", function(e){ e.stopPropagation(); }); });
     app.querySelectorAll("[data-set-input-mode]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.inputMode = btn.dataset.setInputMode === "narration" ? "narration" : "character"; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-open-context-memory]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "context-memory" }; ui.composerMenuOpen = false; render(); }); });
@@ -2209,7 +2209,17 @@
       });
     })();
     app.querySelectorAll("[data-select-world-book]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.deleteWorldBookConfirmId = ""; ui.modal = { type: "world-book", view: "book", selectedBookId: btn.dataset.selectWorldBook }; render(); }); });
-    app.querySelectorAll("[data-toggle-loaded-world-book]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); var id = btn.dataset.toggleLoadedWorldBook; run(async function(){ mergeActionState(await pageAction("toggle-loaded-world-book", { bookId: id })); await reload(); if (ui.modal && ui.modal.type === "world-book") ui.modal = Object.assign({}, ui.modal, { selectedBookId: id }); render(); }); }); });
+    app.querySelectorAll("[data-toggle-loaded-world-book]").forEach(function(btn){ btn.addEventListener("click", function(e){
+      e.preventDefault();
+      e.stopPropagation();
+      var id = btn.dataset.toggleLoadedWorldBook;
+      if (!id) return;
+      runSoft(async function(){
+        mergeActionState(await pageAction("toggle-loaded-world-book", { bookId: id }));
+        if (ui.modal && ui.modal.type === "world-book") ui.modal = Object.assign({}, ui.modal, { selectedBookId: id });
+        render();
+      });
+    }); });
     app.querySelectorAll("[data-edit-world-book-book]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); var id = btn.dataset.editWorldBookBook; ui.deleteWorldBookConfirmId = ""; ui.modal = { type: "world-book", view: "book", selectedBookId: id, editBookId: id }; render(); }); });
     app.querySelectorAll("[data-delete-world-book-book]").forEach(function(btn){ btn.addEventListener("click", function(e){
       e.preventDefault();

@@ -611,7 +611,9 @@ button.history-row:hover { border-color: rgba(var(--accent-rgb),.34); background
 .header-world-book-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; min-height: 28px; color: var(--muted); font-size: 12px; }
 .header-world-book-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .header-world-book-row.loaded span { color: var(--accent-strong); }
-.header-world-book-row button, .header-world-book-library { min-height: 24px; padding: 3px 8px; border-radius: 8px; font-size: 11px; }
+.header-world-book-row button { min-height: 24px; padding: 3px 8px; border-radius: 8px; font-size: 11px; background: var(--panel-3); color: var(--text); border-color: var(--line); }
+.header-world-book-row button:hover { border-color: rgba(var(--accent-rgb), .55); }
+.header-world-book-library { min-height: 28px; padding: 5px 10px; border-radius: 8px; font-size: 12px; justify-content: center; }
 .header-world-book-empty { color: var(--subtle); font-size: 12px; padding: 4px 0; }
 .header-world-book-library { width: 100%; }
 
