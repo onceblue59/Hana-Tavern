@@ -231,4 +231,106 @@ function makeMessages(count, prefix = "旧消息") {
   console.log("  advance-act empty room summary still appends divider: ok");
 }
 
+// ── advance-act: single chat refetches latest before appending divider ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "并发单聊角色", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4
+  }, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "旧概要：准备开启下一幕。" },
+    messages: makeMessages(8, "并发单聊前幕")
+  }, ctx);
+  await writeState({ ...setSessionUpdate({ type: "single", id: character.id }, { chatId: chat.id }) }, ctx);
+
+  await withMockFetch(async () => {
+    const latest = await getChat(chat.id, ctx);
+    await writeChat({
+      ...latest,
+      messages: [
+        ...(latest.messages || []),
+        { id: "late-single-before-act", role: "user", content: "模型总结期间新增的单聊消息" }
+      ]
+    }, ctx);
+    return new Response(JSON.stringify({ choices: [{ message: { content: "并发新概要：只收束点击新篇章前的 8 条消息。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "advance-act", ajax: "1", actTitle: "并发测试幕", chatId: chat.id }, ctx);
+    assert.equal(result.type, "ajax-ok");
+    assert.equal(result.data.summarized, true);
+    assert.equal(result.data.summarizedMessageCount, 8);
+  });
+
+  const saved = await getChat(chat.id, ctx);
+  assert.equal(saved.messages.length, 10, "advance-act must append to latest messages instead of overwriting concurrent messages");
+  assert.equal(saved.messages.at(-2).id, "late-single-before-act");
+  assert.equal(saved.messages.at(-1).kind, "act-divider");
+  assert.equal(saved.contextMemory.storySummary, "并发新概要：只收束点击新篇章前的 8 条消息。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 8, "late messages must remain outside the summarized boundary");
+  const recent = selectRecentMessages(saved.messages, settingsWithContextMemory(settings, saved.contextMemory));
+  assert.deepEqual(recent.map((message) => message.content), ["模型总结期间新增的单聊消息", "—— 以上为并发测试幕 ——"]);
+  console.log("  advance-act single preserves concurrent messages: ok");
+}
+
+// ── advance-act: room refetches latest before appending divider and preserves turn state ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const charA = await createCharacter({ name: "并发房间A", prompt: "测试" }, ctx);
+  const charB = await createCharacter({ name: "并发房间B", prompt: "测试" }, ctx);
+  const room = await createRoom({ title: "并发新篇章房间", memberIds: [charA.id, charB.id] }, ctx);
+  await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4,
+    userName: "星殇"
+  }, ctx);
+  await writeRoom({
+    ...room,
+    mode: "round_robin",
+    nextSpeakerId: charB.id,
+    contextMemory: { storySummary: "旧房间概要：准备换幕。" },
+    messages: makeMessages(6, "并发房间前幕").map((msg, index) => ({
+      ...msg,
+      speakerId: index % 2 ? charA.id : "__user",
+      speakerName: index % 2 ? "并发房间A" : "星殇"
+    }))
+  }, ctx);
+  await writeState({ ...setSessionUpdate({ type: "room", id: room.id }) }, ctx);
+
+  await withMockFetch(async () => {
+    const latest = await getRoom(room.id, ctx);
+    await writeRoom({
+      ...latest,
+      mode: "called",
+      nextSpeakerId: charA.id,
+      messages: [
+        ...(latest.messages || []),
+        { id: "late-room-before-act", role: "user", speakerId: "__user", speakerName: "星殇", content: "模型总结期间新增的房间消息" }
+      ]
+    }, ctx);
+    return new Response(JSON.stringify({ choices: [{ message: { content: "房间并发新概要：只收束点击新篇章前的 6 条消息。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "advance-act", ajax: "1", actTitle: "房间并发幕", roomId: room.id }, ctx);
+    assert.equal(result.type, "ajax-ok");
+    assert.equal(result.data.summarized, true);
+    assert.equal(result.data.summarizedMessageCount, 6);
+  });
+
+  const saved = await getRoom(room.id, ctx);
+  assert.equal(saved.messages.length, 8, "room advance-act must not overwrite concurrent messages");
+  assert.equal(saved.messages.at(-2).id, "late-room-before-act");
+  assert.equal(saved.messages.at(-1).kind, "act-divider");
+  assert.equal(saved.mode, "called", "room advance-act must preserve room state changed while summary was running");
+  assert.equal(saved.nextSpeakerId, charA.id);
+  assert.equal(saved.contextMemory.storySummary, "房间并发新概要：只收束点击新篇章前的 6 条消息。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 6, "late room messages must remain outside the summarized boundary");
+  console.log("  advance-act room preserves concurrent messages and state: ok");
+}
+
 console.log("act-boundary tests ok");
