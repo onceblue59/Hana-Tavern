@@ -7,10 +7,15 @@ import { field } from "./actions/utils.js";
 import { enrichMessage } from "../lib/message-renderer.js";
 import { createRenderContext } from "../lib/render-context.js";
 import { applyRegexRules } from "../lib/rules.js";
-import { resolveRoomSpeaker, claimRoomGeneration, releaseRoomGeneration } from "../lib/room-runtime.js";
 import {
-  buildRoomReplyMessages,
-  advanceRoundRobin
+  resolveRoomSpeaker,
+  advanceRoomTurnAfterAssistant,
+  claimRoomGeneration,
+  releaseRoomGeneration,
+  setRoomCurrentSpeakerTurnState
+} from "../lib/room-runtime.js";
+import {
+  buildRoomReplyMessages
 } from "./actions/room-actions.js";
 
 // ── SSE helpers ──
@@ -87,17 +92,6 @@ function streamRoomReplyResponse(body, ctx = {}) {
         let room = await getRoom(roomId, ctx);
         if (!room) throw new Error("Room not found.");
 
-        // ── 生成路径校验：与 room-actions.js generate-room-reply 一致 ──
-        if (!isRegen) {
-          const currentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
-          if (!currentSpeakerId) {
-            throw new Error("未选择当前发言人，请先在右侧中控台设置。");
-          }
-          if (!room.memberIds?.includes(currentSpeakerId)) {
-            throw new Error("当前发言人不是房间成员。");
-          }
-        }
-
         const members = await getRoomMembers(room, ctx);
 
         let targetSpeakerId;
@@ -120,17 +114,19 @@ function streamRoomReplyResponse(body, ctx = {}) {
             : findLastAssistantMessage(room);
 
           if (!target) throw new Error("No assistant message to regenerate.");
-          targetSpeakerId = target.message.speakerId;
+          targetSpeakerId = resolveRoomSpeaker(room, {
+            members,
+            actionType: "regenerate",
+            messageToRegenerate: target.message
+          });
           targetMessageId = target.message.id;
           history = (room.messages || []).slice(0, target.index);
         } else {
-          // Generate path: 用 room.currentSpeakerId 而非 state.nextSpeakerId
-          const currentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
-          targetSpeakerId = resolveRoomSpeaker({
-            room,
+          // Generate path: one deterministic speaker per request.
+          targetSpeakerId = resolveRoomSpeaker(room, {
             members,
             actionType: "generate",
-            explicitSpeakerId: field(body, "targetSpeakerId") || field(body, "speakerId") || currentSpeakerId
+            requestedSpeakerId: field(body, "targetSpeakerId") || field(body, "speakerId") || ""
           });
           history = room.messages || [];
 
@@ -144,7 +140,10 @@ function streamRoomReplyResponse(body, ctx = {}) {
         if (!character) throw new Error("Target speaker not found.");
 
         const requestId = String(field(body, "requestId") || `room-stream-${Date.now()}`);
-        room = await writeRoom(claimRoomGeneration(room, { requestId, speakerId: character.id }), ctx);
+        room = await writeRoom(claimRoomGeneration(
+          isRegen ? room : setRoomCurrentSpeakerTurnState(room, character.id, members),
+          { requestId, speakerId: character.id }
+        ), ctx);
 
         // Build prompt with System Rules
         const promptMessages = buildRoomReplyMessages({ ...room, messages: history }, character, members, settings);
@@ -175,7 +174,11 @@ function streamRoomReplyResponse(body, ctx = {}) {
         let persistedRoom;
         let targetIdx = -1;
         if (isRegen && targetMessageId) {
-          const updated = await replaceRoomMessage(room, targetMessageId, { content: cleanedText }, ctx);
+          const updated = await replaceRoomMessage(room, targetMessageId, {
+            content: cleanedText,
+            speakerId: character.id,
+            speakerName: character.name
+          }, ctx);
           targetIdx = updated.messages.findIndex((m) => m.id === targetMessageId);
           persistedRoom = updated;
         } else {
@@ -192,7 +195,7 @@ function streamRoomReplyResponse(body, ctx = {}) {
         if (isRegen) {
           finalRoom = await writeRoom(releaseRoomGeneration(persistedRoom, requestId), ctx);
         } else {
-          finalRoom = await advanceRoundRobin(persistedRoom, ctx, members);
+          finalRoom = advanceRoomTurnAfterAssistant(persistedRoom, character.id, members);
           finalRoom = await writeRoom(releaseRoomGeneration(finalRoom, requestId), ctx);
           queueAutoSummaryRoom(finalRoom, members, settings, ctx);
         }

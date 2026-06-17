@@ -305,16 +305,16 @@ async function testGenerateRoomReplyUsesCurrentSpeaker() {
   console.log("  generate-room-reply uses currentSpeakerId: ok");
 }
 
-async function testGenerateRoomReplyRejectsNoCurrentSpeaker() {
+async function testGenerateRoomReplyFallsBackWhenCurrentSpeakerMissing() {
   const ctx = await createTestCtx();
   await ensureStore(ctx);
-  const { room } = await setupRoom(ctx);
+  const { room, charA } = await setupRoom(ctx);
 
   // Add a user message first (needed to pass empty-room check)
   await handleAction({ action: "set-room-current-speaker", roomId: room.id, speakerId: room.memberIds[0], ajax: "1" }, ctx);
   await handleAction({ action: "send-room-message", message: "hi", ajax: "1" }, ctx);
 
-  // Clear currentSpeakerId
+  // Clear currentSpeakerId: P1.2 fallback should recover to a valid member.
   const { writeRoom } = await import("../lib/rooms.js");
   await writeRoom({
     ...(await getRoom(room.id, ctx)),
@@ -322,13 +322,19 @@ async function testGenerateRoomReplyRejectsNoCurrentSpeaker() {
     activeSpeakerId: ""
   }, ctx);
 
-  try {
-    await handleAction({ action: "generate-room-reply", ajax: "1" }, ctx);
-    assert.fail("Should have thrown");
-  } catch (e) {
-    assert.ok(e.message.includes("未选择当前发言人"), e.message);
-  }
-  console.log("  generate-room-reply rejects no currentSpeaker: ok");
+  await withTempSettings(ctx, { baseUrl: "https://example.test/v1/", apiKey: "", model: "demo-fallback" }, async () => {
+    await withMockFetch(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: "fallback reply" } }]
+    }), { status: 200, headers: { "content-type": "application/json" } }), async () => {
+      const result = await handleAction({ action: "generate-room-reply", ajax: "1" }, ctx);
+      assert.equal(result.type, "ajax-ok");
+      assert.equal(result.data.message.speakerId, charA.id, "missing currentSpeaker falls back to first valid member");
+
+      const updated = await getRoom(room.id, ctx);
+      assert.equal(updated.currentSpeakerId, charA.id, "room currentSpeakerId is repaired");
+    });
+  });
+  console.log("  generate-room-reply falls back when currentSpeaker missing: ok");
 }
 
 async function testBuildRoomReplyMessagesUsesRoomContextAndRecentWindow() {
@@ -1191,7 +1197,7 @@ const tests = [
   testSendRoomMessageRejectsNoCurrentSpeaker,
   testSendRoomMessageRejectsNonMemberSpeaker,
   testGenerateRoomReplyUsesCurrentSpeaker,
-  testGenerateRoomReplyRejectsNoCurrentSpeaker,
+  testGenerateRoomReplyFallsBackWhenCurrentSpeakerMissing,
   testBuildRoomReplyMessagesUsesRoomContextAndRecentWindow,
   testRRValidOldNextAdvances,
   testRROldNextEmptyFallsBack,
