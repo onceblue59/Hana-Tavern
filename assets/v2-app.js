@@ -126,12 +126,8 @@
     if (!character || !character.id || !character.backgroundPath) return "";
     return routeUrl("/background/" + encodeURIComponent(character.id) + "?v=" + encodeURIComponent(character.backgroundUpdatedAt || character.updatedAt || character.backgroundPath || ""));
   }
-  function renderCharacterBackgroundLayer() {
-    var ch = currentMode() === "single" ? boot.activeCharacter : null;
-    var url = backgroundUrl(ch);
-    if (!url) return "";
-    var blur = Math.max(0, Math.min(20, Number(ch.backgroundBlur) || 0));
-    return '<div class="chat-bg-layer" aria-hidden="true" style="background-image:url(' + attr(url) + ');filter:blur(' + blur + 'px);"></div><div class="chat-bg-scrim" aria-hidden="true"></div>';
+  function renderAmbientBackgroundLayer() {
+    return '<div class="chat-ambient-backdrop" aria-hidden="true"><div class="chat-ambient-glow"></div></div>';
   }
   function avatar(entity, cls, kind) {
     entity = entity || {};
@@ -762,7 +758,7 @@
       '<button class="send-btn"' + disabledSingle + ' title="发送">➤</button></form>';
   }
   function renderCenter() {
-    return '<main class="center-chat ' + (currentMode() === "room" ? "room-chat" : "single-chat") + '">' + renderCharacterBackgroundLayer() + '<div class="chat-foreground">' + renderHeader() + '<section class="messages" id="messages">' + renderMessages() + '</section>' + renderComposer() + '</div></main>';
+    return '<main class="center-chat ' + (currentMode() === "room" ? "room-chat" : "single-chat") + '">' + renderAmbientBackgroundLayer() + '<div class="chat-foreground">' + renderHeader() + '<section class="messages" id="messages">' + renderMessages() + '</section>' + renderComposer() + '</div></main>';
   }
 
   function renderBrand() {
@@ -870,7 +866,7 @@
   function renderUserSummary() {
     var s = boot.settings || {};
     var open = !!ui.userDrawerOpen;
-    return '<section class="inspector-section user-summary' + (open ? ' open' : '') + '"><button type="button" class="section-head user-summary-head" data-open-user aria-expanded="' + (open ? 'true' : 'false') + '"><span>👥 用户设定</span><span class="chevron">' + (open ? '收起' : h(s.userName || "星殇")) + '</span></button>' +
+    return '<section class="inspector-section user-summary' + (open ? ' open' : '') + '"><button type="button" class="section-head user-summary-head" data-open-user aria-expanded="' + (open ? 'true' : 'false') + '"><span>👥 用户设定</span></button>' +
       '<button type="button" class="user-line" data-open-user>' + avatar(s, "large", "user") + '<span>' + h(s.userName || "星殇") + '</span></button>' +
       (open ? renderUserEditor(true) : '') + '</section>';
   }
@@ -887,6 +883,30 @@
   function fold(label, body, open) {
     return '<details class="fold"' + (open ? ' open' : '') + '><summary>' + h(label) + '</summary>' + body + '</details>';
   }
+  function characterExportPayload(ch) {
+    ch = ch || {};
+    return {
+      kind: "CharacterCard",
+      version: Number(ch.version) || 1,
+      id: ch.id || "",
+      name: ch.name || "",
+      userIdentity: ch.userIdentity || "",
+      prompt: ch.prompt || "",
+      greeting: ch.greeting || "",
+      scenario: ch.scenario || "",
+      exampleDialogue: ch.exampleDialogue || "",
+      creatorNotes: ch.creatorNotes || "",
+      tags: Array.isArray(ch.tags) ? ch.tags : [],
+      avatarPath: ch.avatarPath || "",
+      avatarUpdatedAt: ch.avatarUpdatedAt || "",
+      createdAt: ch.createdAt || "",
+      updatedAt: ch.updatedAt || "",
+      exportedAt: new Date().toISOString()
+    };
+  }
+  function characterExportJson(payload) {
+    return JSON.stringify(payload || {}, null, 2);
+  }
   function renderCharacterEditor(ch, isNew) {
     ch = ch || {};
     var actionAttr = isNew ? 'data-create-character' : 'data-save-character';
@@ -900,8 +920,6 @@
     return '<section class="inspector-section character-editor"><form ' + actionAttr + '>' +
       '<div class="editor-title-row">' + (isNew ? '<div class="avatar large initial">?</div>' : avatar(ch, "large", "character")) + '<strong>' + h(title) + '</strong></div>' +
       '<div class="editor-upload-row"><label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="avatarFile" accept="image/*"></label>' + exportInline + '</div>' + hidden +
-      '<label class="upload-line">▣ 上传背景<input class="file-hidden" type="file" name="backgroundFile" accept="image/*"></label>' +
-      '<label>背景模糊度<input name="backgroundBlur" type="range" min="0" max="20" step="1" value="' + attr(ch.backgroundBlur || 0) + '"></label>' +
       '<label>名称<input name="name" value="' + attr(ch.name || '') + '"></label>' +
       fold('你在ta眼中的身份', '<textarea name="userIdentity" placeholder="例如：学长、长官、主人、同事……">' + h(ch.userIdentity || '') + '</textarea>', false) +
       fold('人设', '<textarea name="prompt">' + h(ch.prompt || '') + '</textarea>', true) +
@@ -1105,6 +1123,14 @@
         '<section class="world-book-section"><div class="context-section-head"><strong>世界书库</strong><span>选择、加载或编辑设定包</span></div>' + renderWorldBookBookList() + renderWorldBookBookForm(editingBook || {}) + '</section>' +
         '<section class="world-book-section"><div class="context-section-head"><strong>' + h(selectedBook && selectedBook.name || "世界书条目") + '</strong><span>' + h(selectedBook ? "当前选中设定包" : "请先选择世界书") + '</span></div>' + renderWorldBookList(selectedBookId) + renderWorldBookForm(editingEntry || {}, selectedBookId) + '</section>' +
         '</div>';
+    } else if (modal.type === "character-export") {
+      var payload = modal.payload || {};
+      var exportJson = characterExportJson(payload);
+      title = "▣ 导出角色卡";
+      body = '<div class="character-export-modal"><p class="modal-note">如果当前环境拦截下载，可以直接复制下面的 JSON 保存为 .json 文件。</p>' +
+        '<label>角色卡 JSON<textarea readonly data-character-export-json>' + h(exportJson) + '</textarea></label>' +
+        '<div class="button-row"><button type="button" class="button primary" data-copy-character-export>复制 JSON</button><button type="button" class="button" data-download-character-export>下载 JSON</button></div>' +
+        '<span class="field-note" data-character-export-status></span></div>';
     } else if (modal.type === "chat-history") {
       title = "🗂️ 聊天记录";
       if (currentMode() === "room") {
@@ -1553,29 +1579,35 @@
         var characterId = btn.dataset.exportCharacter;
         var ch = byId(boot.characters || [], characterId) || (boot.activeCharacter && boot.activeCharacter.id === characterId ? boot.activeCharacter : null);
         if (!ch) return showError(new Error("导出失败：角色不存在。"));
-        var exported = {
-          kind: "CharacterCard",
-          version: Number(ch.version) || 1,
-          id: ch.id || "",
-          name: ch.name || "",
-          userIdentity: ch.userIdentity || "",
-          prompt: ch.prompt || "",
-          greeting: ch.greeting || "",
-          scenario: ch.scenario || "",
-          exampleDialogue: ch.exampleDialogue || "",
-          creatorNotes: ch.creatorNotes || "",
-          tags: Array.isArray(ch.tags) ? ch.tags : [],
-          avatarPath: ch.avatarPath || "",
-          avatarUpdatedAt: ch.avatarUpdatedAt || "",
-          backgroundPath: ch.backgroundPath || "",
-          backgroundBlur: Number(ch.backgroundBlur) || 0,
-          createdAt: ch.createdAt || "",
-          updatedAt: ch.updatedAt || "",
-          exportedAt: new Date().toISOString()
-        };
-        downloadJson(safeFileName(exported.name || characterId, "character") + ".json", exported);
+        ui.modal = { type: "character-export", payload: characterExportPayload(ch) };
+        render();
       });
     });
+    ;(function(){
+      var copyBtn = app.querySelector("[data-copy-character-export]");
+      if (copyBtn) copyBtn.addEventListener("click", function(){
+        var textarea = app.querySelector("[data-character-export-json]");
+        var status = app.querySelector("[data-character-export-status]");
+        if (!textarea) return;
+        textarea.focus();
+        textarea.select();
+        var text = textarea.value || "";
+        var done = function(){ if (status) status.textContent = "已复制到剪贴板。"; };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(function(){
+            try { document.execCommand("copy"); done(); } catch (e) { if (status) status.textContent = "复制失败，请手动复制。"; }
+          });
+        } else {
+          try { document.execCommand("copy"); done(); } catch (e) { if (status) status.textContent = "复制失败，请手动复制。"; }
+        }
+      });
+      var downloadBtn = app.querySelector("[data-download-character-export]");
+      if (downloadBtn) downloadBtn.addEventListener("click", function(){
+        var modal = ui.modal || {};
+        var payload = modal.payload || {};
+        downloadJson(safeFileName(payload.name || payload.id, "character") + ".json", payload);
+      });
+    })();
     app.querySelectorAll("[data-delete-character]").forEach(function(btn){
       btn.addEventListener("click", function(e){
         e.preventDefault();
