@@ -370,28 +370,11 @@
     if (!room || !room.id || !room.ambientBackgroundPath) return "";
     return routeUrl("/room-background/" + encodeURIComponent(room.id) + "?v=" + encodeURIComponent(room.ambientBackgroundUpdatedAt || room.updatedAt || room.ambientBackgroundPath || ""));
   }
-  function renderImageAmbient(kind, src) {
-    if (!src) return "";
-    var cls = kind === "room" ? "chat-room-ambient" : "chat-avatar-ambient";
-    var image = '<img alt="" src="' + attr(src) + '" loading="eager" decoding="async">';
-    return '<div class="chat-image-ambient ' + cls + '">' +
-      '<span class="ambient-main">' + image + '</span>' +
-      '<span class="ambient-shard s1">' + image + '</span>' +
-      '<span class="ambient-shard s2">' + image + '</span>' +
-      '<span class="ambient-shard s3">' + image + '</span>' +
-      '<span class="ambient-shard s4">' + image + '</span>' +
-      '<span class="ambient-shard s5">' + image + '</span>' +
-      '</div>';
-  }
   function renderAmbientBackgroundLayer() {
     var mode = currentMode();
     var src = mode === "room" ? roomAmbientBackgroundUrl(boot.activeRoom) : (boot.activeCharacter ? avatarUrl(boot.activeCharacter, "character") : "");
-    return '<div class="chat-ambient-backdrop" aria-hidden="true">' +
-      '<div class="chat-ambient-base"></div>' +
-      renderImageAmbient(mode === "room" ? "room" : "avatar", src) +
-      '<div class="chat-glass-mask"></div>' +
-      '<div class="chat-ambient-vignette"></div>' +
-      '<div class="chat-ambient-glow"></div></div>';
+    if (!src) return '<div class="chat-ambient-backdrop" aria-hidden="true"></div>';
+    return '<div class="chat-ambient-backdrop" aria-hidden="true" style="--chat-bg:url(' + attr(src) + ')"></div>';
   }
   function avatar(entity, cls, kind) {
     entity = entity || {};
