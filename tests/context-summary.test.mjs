@@ -4,7 +4,7 @@ import { ensureStore, writeSettings, readSettings } from "../lib/store.js";
 import { createCharacter } from "../lib/characters.js";
 import { createChat, getChat, writeChat } from "../lib/chats.js";
 import { createRoom, getRoomMembers, getRoom, writeRoom } from "../lib/rooms.js";
-import { autoSummaryPlan, maybeAutoSummarizeChat, maybeAutoSummarizeRoom } from "../lib/context-summary.js";
+import { autoSummaryPlan, buildSummaryPrompt, maybeAutoSummarizeChat, maybeAutoSummarizeRoom } from "../lib/context-summary.js";
 
 function makeMessages(count, prefix = "消息") {
   return Array.from({ length: count }, (_, index) => ({
@@ -14,6 +14,39 @@ function makeMessages(count, prefix = "消息") {
     speakerId: index % 2 ? "char-a" : "__user",
     speakerName: index % 2 ? "角色A" : "你"
   }));
+}
+
+
+// ── buildSummaryPrompt: uses Tavern-oriented state-record guidance and preserves speaker names ──
+{
+  const prompt = buildSummaryPrompt({
+    existingSummary: "旧概要：星殇和琉璃川在黑猫酒馆调查失踪信件。",
+    oldMessages: [
+      { id: "p1", role: "user", speakerId: "__user", speakerName: "星殇", content: "我答应帮你找那封信。" },
+      { id: "p2", role: "assistant", speakerId: "char-a", speakerName: "琉璃川", content: "琉璃川把铜钥匙交给星殇，提醒他不要告诉莫宁。" },
+      { id: "p3", role: "assistant", speakerId: "char-b", speakerName: "莫宁", content: "莫宁怀疑两人在隐瞒什么。" },
+      { id: "p4", role: "user", speakerId: "__narration", speakerName: "旁白", kind: "act-divider", content: "—— 以上为夜半调查 ——" }
+    ],
+    nameMap: { "char-a": "琉璃川", "char-b": "莫宁" },
+    settings: { userName: "星殇" },
+    scopeLabel: "房间“黑猫酒馆”",
+    startIndex: 12
+  });
+
+  assert.ok(prompt.includes("剧情状态记录"));
+  assert.ok(prompt.includes("当前局势"));
+  assert.ok(prompt.includes("场景锚点"));
+  assert.ok(prompt.includes("未完成事项"));
+  assert.ok(prompt.includes("情绪张力"));
+  assert.ok(prompt.includes("房间/多人上下文：保留 speakerName"));
+  assert.ok(prompt.includes("不要猜测最近消息"));
+  assert.ok(prompt.includes("旧 storySummary"));
+  assert.ok(prompt.includes("旧概要：星殇和琉璃川在黑猫酒馆调查失踪信件。"));
+  assert.ok(prompt.includes("#13 [user] 星殇"));
+  assert.ok(prompt.includes("#14 [assistant] 琉璃川"));
+  assert.ok(prompt.includes("#15 [assistant] 莫宁"));
+  assert.ok(prompt.includes("#16 [narration] 旁白（高优先级事实）"));
+  console.log("  buildSummaryPrompt quality guidance and speaker preservation: ok");
 }
 
 // ── autoSummaryPlan: first run triggers at threshold and excludes recent window ──
