@@ -2,12 +2,12 @@
 // Streams room reply generation, applies Regex on done, returns cleanedText.
 
 import { ensureStore, readState, readSettings, writeState, setSessionUpdate } from "../lib/store.js";
-import { getRoom, getRoomMembers, appendRoomMessage, replaceRoomMessage, findLastAssistantMessage } from "../lib/rooms.js";
+import { getRoom, getRoomMembers, appendRoomMessage, replaceRoomMessage, findLastAssistantMessage, writeRoom } from "../lib/rooms.js";
 import { field } from "./actions/utils.js";
 import { enrichMessage } from "../lib/message-renderer.js";
 import { createRenderContext } from "../lib/render-context.js";
 import { applyRegexRules } from "../lib/rules.js";
-import { selectSpeakerForRoomReply } from "../lib/group-chat.js";
+import { resolveRoomSpeaker, claimRoomGeneration, releaseRoomGeneration } from "../lib/room-runtime.js";
 import {
   buildRoomReplyMessages,
   advanceRoundRobin
@@ -57,6 +57,16 @@ function queueAutoSummaryRoom(room, members, settings, ctx) {
     });
 }
 
+function resolveRoomIdForStream(body = {}, state = {}) {
+  return String(field(body, "roomId") || field(body, "targetRoomId") || state.activeRoomId || (state.currentSession?.type === "room" ? state.currentSession.id : "")).trim();
+}
+
+async function clearRoomGenerationLock(roomId, requestId, ctx = {}) {
+  const latest = await getRoom(roomId, ctx);
+  if (!latest) return null;
+  return writeRoom(releaseRoomGeneration(latest, requestId), ctx);
+}
+
 // ── Main room stream handler ──
 
 function streamRoomReplyResponse(body, ctx = {}) {
@@ -72,7 +82,9 @@ function streamRoomReplyResponse(body, ctx = {}) {
         const state = await readState(ctx);
         const settings = await readSettings(ctx);
 
-        const room = await getRoom(state.activeRoomId, ctx);
+        const roomId = resolveRoomIdForStream(body, state);
+        if (!roomId) throw new Error("参数不完整：roomId。");
+        let room = await getRoom(roomId, ctx);
         if (!room) throw new Error("Room not found.");
 
         // ── 生成路径校验：与 room-actions.js generate-room-reply 一致 ──
@@ -114,10 +126,11 @@ function streamRoomReplyResponse(body, ctx = {}) {
         } else {
           // Generate path: 用 room.currentSpeakerId 而非 state.nextSpeakerId
           const currentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
-          targetSpeakerId = selectSpeakerForRoomReply({
+          targetSpeakerId = resolveRoomSpeaker({
             room,
+            members,
             actionType: "generate",
-            explicitTargetSpeakerId: field(body, "targetSpeakerId") || currentSpeakerId
+            explicitSpeakerId: field(body, "targetSpeakerId") || field(body, "speakerId") || currentSpeakerId
           });
           history = room.messages || [];
 
@@ -130,11 +143,16 @@ function streamRoomReplyResponse(body, ctx = {}) {
         const character = members.find((m) => m.id === targetSpeakerId);
         if (!character) throw new Error("Target speaker not found.");
 
+        const requestId = String(field(body, "requestId") || `room-stream-${Date.now()}`);
+        room = await writeRoom(claimRoomGeneration(room, { requestId, speakerId: character.id }), ctx);
+
         // Build prompt with System Rules
         const promptMessages = buildRoomReplyMessages({ ...room, messages: history }, character, members, settings);
 
         send("context", {
           roomId: room.id,
+          requestId,
+          speakerId: character.id,
           renderContext: renderContextFor(room, members, settings, character.id)
         });
 
@@ -172,9 +190,10 @@ function streamRoomReplyResponse(body, ctx = {}) {
         // regenerate 不推进 round_robin，保持原 current/next speaker
         let finalRoom;
         if (isRegen) {
-          finalRoom = persistedRoom;
+          finalRoom = await writeRoom(releaseRoomGeneration(persistedRoom, requestId), ctx);
         } else {
-          finalRoom = await advanceRoundRobin(persistedRoom, ctx);
+          finalRoom = await advanceRoundRobin(persistedRoom, ctx, members);
+          finalRoom = await writeRoom(releaseRoomGeneration(finalRoom, requestId), ctx);
           queueAutoSummaryRoom(finalRoom, members, settings, ctx);
         }
 
@@ -193,6 +212,7 @@ function streamRoomReplyResponse(body, ctx = {}) {
 
         const data = {
           roomId: finalRoom.id,
+          requestId,
           message: enrichMessage(finalMessage, settings),
           messageIndex: targetIdx >= 0 ? targetIdx : (persistedRoom.messages || []).length - 1,
           renderContext: renderContextFor(finalRoom, members, settings, isRegen ? (room.currentSpeakerId || "") : (finalRoom.currentSpeakerId || ""))
@@ -201,7 +221,12 @@ function streamRoomReplyResponse(body, ctx = {}) {
         send("final", { ...data, cleanedText });
 
       } catch (error) {
-        send("error", { error: error?.message || String(error) });
+        try {
+          const roomId = resolveRoomIdForStream(body, await readState(ctx).catch(() => ({})));
+          const requestId = String(field(body, "requestId") || "");
+          if (roomId && requestId) await clearRoomGenerationLock(roomId, requestId, ctx);
+        } catch { /* ignore lock cleanup errors */ }
+        send("error", { error: error?.message || String(error), roomId: String(field(body, "roomId") || ""), requestId: String(field(body, "requestId") || "") });
       } finally {
         controller.close();
       }

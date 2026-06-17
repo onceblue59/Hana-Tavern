@@ -13,7 +13,12 @@ import { createRenderContext } from "../../lib/render-context.js";
 import { buildDialogueRulesPrompt, applyRegexRules } from "../../lib/rules.js";
 import { formatGroupHistory } from "../../lib/group-chat.js";
 import { enrichMessage } from "../../lib/message-renderer.js";
-import { selectSpeakerForRoomReply } from "../../lib/group-chat.js";
+import {
+  resolveRoomSpeaker,
+  advanceRoomTurnAfterAssistant,
+  claimRoomGeneration,
+  releaseRoomGeneration
+} from "../../lib/room-runtime.js";
 import { selectRecentMessages, settingsWithContextMemory } from "../../lib/context-memory.js";
 
 export const actions = new Set([
@@ -66,8 +71,8 @@ function renderContextForRoom(room, members, settings = {}, state = {}, extra = 
     settings,
     room,
     members,
-    activeSpeakerId: extra.activeSpeakerId || state.nextSpeakerId || room.currentSpeakerId || room.activeSpeakerId || "",
-    nextSpeakerId: extra.nextSpeakerId || state.nextSpeakerId || room.nextSpeakerId || ""
+    activeSpeakerId: extra.activeSpeakerId || room.currentSpeakerId || room.activeSpeakerId || state.nextSpeakerId || "",
+    nextSpeakerId: extra.nextSpeakerId || room.nextSpeakerId || state.nextSpeakerId || ""
   });
 }
 
@@ -85,6 +90,22 @@ function nextActiveMemberId(room, currentId, memberIdsOverride) {
 function cleanMutedMemberIds(room = {}, memberIdsOverride) {
   const memberIds = new Set((memberIdsOverride || room.memberIds || []).map(String));
   return [...new Set((room.mutedMemberIds || []).map(String).filter((id) => memberIds.has(id)))];
+}
+
+function explicitRoomId(body = {}) {
+  return String(field(body, "roomId") || field(body, "targetRoomId") || "").trim();
+}
+
+function resolveRoomIdForAction(body = {}, state = {}) {
+  return explicitRoomId(body)
+    || state.activeRoomId
+    || (state.currentSession?.type === "room" ? state.currentSession.id : "");
+}
+
+async function clearRoomGenerationLock(roomId, requestId, ctx = {}) {
+  const latest = await getRoom(roomId, ctx);
+  if (!latest) return null;
+  return writeRoom(releaseRoomGeneration(latest, requestId), ctx);
 }
 
 
@@ -312,8 +333,10 @@ export async function handleRoomAction(action, body, ctx = {}) {
     if (!content) throw new Error("消息不能为空。");
 
     const state = await readState(ctx);
-    const room = await getRoom(state.activeRoomId, ctx);
-    if (!room) throw new Error("没有活跃的房间。");
+    const roomId = resolveRoomIdForAction(body, state);
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
 
     // Validate currentSpeakerId
     const currentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
@@ -358,8 +381,10 @@ export async function handleRoomAction(action, body, ctx = {}) {
   // ── generate-room-reply ──
   if (action === "generate-room-reply") {
     const state = await readState(ctx);
-    const room = await getRoom(state.activeRoomId, ctx);
-    if (!room) throw new Error("没有活跃的房间。");
+    const roomId = resolveRoomIdForAction(body, state);
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    let room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
 
     // Validate currentSpeakerId for room reply generation
     const currentSpeakerId = room.currentSpeakerId || room.activeSpeakerId || "";
@@ -376,60 +401,73 @@ export async function handleRoomAction(action, body, ctx = {}) {
 
     const members = await getRoomMembers(room, ctx);
 
-    const targetSpeakerId = selectSpeakerForRoomReply({
+    const targetSpeakerId = resolveRoomSpeaker({
       room,
+      members,
       actionType: "generate",
-      explicitTargetSpeakerId: field(body, "targetSpeakerId") || currentSpeakerId
+      explicitSpeakerId: field(body, "targetSpeakerId") || field(body, "speakerId") || currentSpeakerId
     });
 
     const character = members.find((m) => m.id === targetSpeakerId);
     if (!character) throw new Error("指定发言的角色未找到。");
 
     const settings = await readSettings(ctx);
+    const requestId = String(field(body, "requestId") || createId("room-gen"));
 
-    // Build prompt
-    const promptMessages = buildRoomReplyMessages(room, character, members, settings);
-    const rawReply = await callModelAPI(promptMessages, settings);
-    const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
+    room = await writeRoom(claimRoomGeneration(room, { requestId, speakerId: character.id }), ctx);
 
-    const { room: updated, message } = await appendRoomMessage(room, "assistant", reply, ctx, {
-      speakerId: character.id,
-      speakerName: character.name
-    });
+    try {
+      // Build prompt
+      const promptMessages = buildRoomReplyMessages(room, character, members, settings);
+      const rawReply = await callModelAPI(promptMessages, settings);
+      const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
 
-    // ── Round-robin speaker advancement ──
-    // 通过共享 helper 推进，流式/非流式保持一致。
-    const advancedRoom = await advanceRoundRobin(updated, ctx);
-    queueAutoSummaryRoom(advancedRoom, members, settings, ctx);
+      const { room: updated, message } = await appendRoomMessage(room, "assistant", reply, ctx, {
+        speakerId: character.id,
+        speakerName: character.name
+      });
 
-    const nextState = {
-      ...state,
-      ...setSessionUpdate({ type: "room", id: room.id }),
-      nextSpeakerId: room.mode === "round_robin" ? (advancedRoom.nextSpeakerId ?? null) : null
-    };
-    await writeState(nextState, ctx);
+      // ── Round-robin speaker advancement ──
+      // 通过共享 helper 推进，流式/非流式保持一致。
+      const advancedRoom = await advanceRoundRobin(updated, ctx, members);
+      const finalRoom = await writeRoom(releaseRoomGeneration(advancedRoom, requestId), ctx);
+      queueAutoSummaryRoom(finalRoom, members, settings, ctx);
 
-    const isAjax = field(body, "ajax") === "1";
-    if (isAjax) {
-      return {
-        type: "ajax-ok",
-        data: {
-          roomId: advancedRoom.id,
-          message: enrichMessage(message, settings),
-          renderContext: renderContextForRoom(advancedRoom, members, settings, nextState, {
-            activeSpeakerId: advancedRoom.currentSpeakerId || ""
-          })
-        }
+      const nextState = {
+        ...state,
+        ...setSessionUpdate({ type: "room", id: finalRoom.id }),
+        nextSpeakerId: finalRoom.mode === "round_robin" ? (finalRoom.nextSpeakerId ?? null) : null
       };
+      await writeState(nextState, ctx);
+
+      const isAjax = field(body, "ajax") === "1";
+      if (isAjax) {
+        return {
+          type: "ajax-ok",
+          data: {
+            roomId: finalRoom.id,
+            requestId,
+            message: enrichMessage(message, settings),
+            renderContext: renderContextForRoom(finalRoom, members, settings, nextState, {
+              activeSpeakerId: finalRoom.currentSpeakerId || ""
+            })
+          }
+        };
+      }
+      return { type: "ok", text: "回复已生成。" };
+    } catch (error) {
+      await clearRoomGenerationLock(room.id, requestId, ctx).catch(() => null);
+      throw error;
     }
-    return { type: "ok", text: "回复已生成。" };
   }
 
   // ── regenerate-room-reply ──
   if (action === "regenerate-room-reply") {
     const state = await readState(ctx);
-    const room = await getRoom(state.activeRoomId, ctx);
-    if (!room) throw new Error("没有活跃的房间。");
+    const roomId = resolveRoomIdForAction(body, state);
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    let room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
 
     const messageId = field(body, "messageId");
     const target = messageId
@@ -447,41 +485,56 @@ export async function handleRoomAction(action, body, ctx = {}) {
     if (!target) throw new Error("没有可重新生成的消息。");
 
     const members = await getRoomMembers(room, ctx);
-    const character = members.find((m) => m.id === target.message.speakerId);
+    const targetSpeakerId = resolveRoomSpeaker({
+      room,
+      members,
+      actionType: "regenerate",
+      messageToRegenerate: target.message
+    });
+    const character = members.find((m) => m.id === targetSpeakerId);
     if (!character) throw new Error("原始发言人角色未找到。");
 
     const settings = await readSettings(ctx);
+    const requestId = String(field(body, "requestId") || createId("room-regen"));
+    room = await writeRoom(claimRoomGeneration(room, { requestId, speakerId: character.id }), ctx);
 
-    // Build history up to (but not including) the target message
-    const historySlice = (room.messages || []).slice(0, target.index);
-    const promptMessages = buildRoomReplyMessages({ ...room, messages: historySlice }, character, members, settings);
+    try {
+      // Build history up to (but not including) the target message
+      const historySlice = (room.messages || []).slice(0, target.index);
+      const promptMessages = buildRoomReplyMessages({ ...room, messages: historySlice }, character, members, settings);
 
-    const rawReply = await callModelAPI(promptMessages, settings);
-    const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
+      const rawReply = await callModelAPI(promptMessages, settings);
+      const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
 
-    const updated = await replaceRoomMessage(room, target.message.id, { content: reply }, ctx);
+      const updated = await replaceRoomMessage(room, target.message.id, { content: reply }, ctx);
+      const finalRoom = await writeRoom(releaseRoomGeneration(updated, requestId), ctx);
 
-    const nextState = {
-      ...state,
-      ...setSessionUpdate({ type: "room", id: room.id }),
-      nextSpeakerId: null
-    };
-    await writeState(nextState, ctx);
-
-    const isAjax = field(body, "ajax") === "1";
-    if (isAjax) {
-      const lastMsg = updated.messages[target.index];
-      return {
-        type: "ajax-ok",
-        data: {
-          roomId: updated.id,
-          messageIndex: target.index,
-          message: enrichMessage(lastMsg, settings),
-          renderContext: renderContextForRoom(updated, members, settings, nextState, { activeSpeakerId: character.id })
-        }
+      const nextState = {
+        ...state,
+        ...setSessionUpdate({ type: "room", id: finalRoom.id }),
+        nextSpeakerId: finalRoom.mode === "round_robin" ? (finalRoom.nextSpeakerId ?? null) : null
       };
+      await writeState(nextState, ctx);
+
+      const isAjax = field(body, "ajax") === "1";
+      if (isAjax) {
+        const lastMsg = finalRoom.messages[target.index];
+        return {
+          type: "ajax-ok",
+          data: {
+            roomId: finalRoom.id,
+            requestId,
+            messageIndex: target.index,
+            message: enrichMessage(lastMsg, settings),
+            renderContext: renderContextForRoom(finalRoom, members, settings, nextState, { activeSpeakerId: character.id })
+          }
+        };
+      }
+      return { type: "ok", text: "消息已重新生成。" };
+    } catch (error) {
+      await clearRoomGenerationLock(room.id, requestId, ctx).catch(() => null);
+      throw error;
     }
-    return { type: "ok", text: "消息已重新生成。" };
   }
 
   // ── update-room-mode ──
@@ -679,7 +732,7 @@ export async function handleRoomAction(action, body, ctx = {}) {
   // ── new-room-chat: keep room/members, archive current window, then clear active messages ──
   if (action === "new-room-chat") {
     const state = await readState(ctx);
-    const roomId = field(body, "roomId") || state.activeRoomId || (state.currentSession?.type === "room" ? state.currentSession.id : "");
+    const roomId = resolveRoomIdForAction(body, state);
     if (!roomId) throw new Error("参数不完整：roomId。");
     const room = await getRoom(roomId, ctx);
     if (!room) throw new Error("房间不存在。");
@@ -716,7 +769,7 @@ export async function handleRoomAction(action, body, ctx = {}) {
   // ── select-room-chat: restore an archived room chat window into the active room ──
   if (action === "select-room-chat") {
     const state = await readState(ctx);
-    const roomId = field(body, "roomId") || state.activeRoomId || (state.currentSession?.type === "room" ? state.currentSession.id : "");
+    const roomId = resolveRoomIdForAction(body, state);
     const roomChatId = field(body, "roomChatId") || field(body, "sessionId");
     if (!roomId) throw new Error("参数不完整：roomId。");
     if (!roomChatId) throw new Error("参数不完整：roomChatId。");
@@ -786,7 +839,7 @@ export async function handleRoomAction(action, body, ctx = {}) {
   // ── import-room-messages ──
   if (action === "import-room-messages") {
     const state = await readState(ctx);
-    const roomId = field(body, "roomId") || state.activeRoomId;
+    const roomId = resolveRoomIdForAction(body, state);
     if (!roomId) throw new Error("参数不完整：roomId。");
     const room = await getRoom(roomId, ctx);
     if (!room) throw new Error("房间不存在。");
@@ -1003,35 +1056,11 @@ export function getNextMemberId(memberIds, currentId) {
 // 流式/非流式共用：成功追加 AI 回复后推进发言轮次。
 // 仅 room.mode === "round_robin" 时生效，free/called 原样返回。
 
-export async function advanceRoundRobin(room, ctx = {}) {
+export async function advanceRoundRobin(room, ctx = {}, members = []) {
   if (room.mode !== "round_robin") return room;
-
-  const memberIds = room.memberIds || [];
-  const queueIds = activeMemberIdsForRoom(room, memberIds);
-  const oldCurrent = room.currentSpeakerId || "";
-  const oldNext = room.nextSpeakerId;
-
-  let newCurrent;
-  if (oldNext && queueIds.includes(oldNext)) {
-    newCurrent = oldNext;
-  } else {
-    newCurrent = getNextMemberId(queueIds, oldCurrent);
-  }
-
-  let newNext = null;
-  if (newCurrent && memberIds.includes(newCurrent)) {
-    newNext = getNextMemberId(queueIds, newCurrent);
-  }
-
-  if (newCurrent && memberIds.includes(newCurrent)) {
-    return writeRoom({
-      ...room,
-      currentSpeakerId: newCurrent,
-      nextSpeakerId: newNext
-    }, ctx);
-  }
-
-  return room;
+  const nextRoom = advanceRoomTurnAfterAssistant(room, members);
+  if (nextRoom === room) return room;
+  return writeRoom(nextRoom, ctx);
 }
 
 // ── Room prompt building ──

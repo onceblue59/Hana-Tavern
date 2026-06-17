@@ -886,11 +886,21 @@
     });
     try { await reload(); } catch (_) {}
   }
+  function makeRequestId(prefix) {
+    return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  }
+  function activeRoomId() {
+    return boot.activeRoom && boot.activeRoom.id || "";
+  }
+  function isStillActiveRoom(roomId) {
+    return !!roomId && activeRoomId() === roomId;
+  }
+
   async function sendRoom(form) {
     var text = (new FormData(form).get("message") || "").toString().trim();
     if (!text || !boot.activeRoom) return;
     await run(async function(){
-      var data = await pageAction("send-room-message", { message: text, messageKind: ui.inputMode === "narration" ? "narration" : "character" });
+      var data = await pageAction("send-room-message", { roomId: activeRoomId(), message: text, messageKind: ui.inputMode === "narration" ? "narration" : "character" });
       ui.roomDraft = "";
       mergeActionState(data); render(); scrollDown(true);
       await runRoomReplyPlan(false, {});
@@ -923,24 +933,30 @@
   }
   async function generateRoom(force, extra) {
     extra = extra || {};
-    var data = await pageAction("generate-room-reply", Object.assign({ forceContinue: force ? "1" : "" }, extra));
+    var roomId = activeRoomId();
+    var data = await pageAction("generate-room-reply", Object.assign({ roomId: roomId, requestId: makeRequestId("room-gen"), forceContinue: force ? "1" : "" }, extra));
     mergeActionState(data); render(); scrollDown(true);
   }
   async function streamRoom(force, extra) {
     extra = extra || {};
+    var roomId = activeRoomId();
+    var requestId = makeRequestId("room-stream");
     var current = extra.targetSpeakerId ? roomMemberById(extra.targetSpeakerId) : roomCurrentSpeaker();
     var pending = { id: "pending-room-" + Date.now(), role: "assistant", speakerId: (current && current.id) || extra.targetSpeakerId || (boot.activeRoom && boot.activeRoom.currentSpeakerId) || "", speakerName: current && current.name || "角色", content: "", displayContent: "", status: "pending" };
     appendLocalMessage(pending, "room"); render();
     var accumulated = "";
-    await readSse("generate-room-reply-stream", Object.assign({ forceContinue: force ? "1" : "" }, extra), function(event, data){
+    await readSse("generate-room-reply-stream", Object.assign({ roomId: roomId, requestId: requestId, forceContinue: force ? "1" : "" }, extra), function(event, data){
+      if (!isStillActiveRoom(roomId)) return;
       if (event === "delta") { accumulated += data.text || ""; var row = app.querySelector('[data-msg-id="' + pending.id + '"] .message-content'); if (row) row.innerHTML = renderContent(accumulated); scrollDown(true); }
-      else if (event === "final") { removePending(pending.id, "room"); appendLocalMessage(data.message, "room"); render(); scrollDown(true); }
+      else if (event === "final") { if (data.roomId && data.roomId !== roomId) return; removePending(pending.id, "room"); appendLocalMessage(data.message, "room"); if (data.renderContext) boot.renderContext = data.renderContext; render(); scrollDown(true); }
       else if (event === "error") { removePending(pending.id, "room"); appendLocalMessage({ id: pending.id + "-error", role: "assistant", speakerId: pending.speakerId, speakerName: pending.speakerName, content: data.error || "Stream failed.", error: true }, "room"); render(); }
     });
     try { await reload(); } catch (_) {}
   }
   async function streamRoomRegenerate(messageId) {
     var room = boot.activeRoom || {};
+    var roomId = activeRoomId();
+    var requestId = makeRequestId("room-regen-stream");
     var messages = room.messages || [];
     var idx = messages.findIndex(function(m){ return m && m.id === messageId; });
     if (idx < 0) { await streamRoom(false, { regenerate: true, messageId: messageId }); return; }
@@ -948,12 +964,14 @@
     messages[idx] = Object.assign({}, original, { content: "", displayContent: "", status: "pending", error: false });
     render();
     var accumulated = "";
-    await readSse("regenerate-room-reply-stream", { messageId: messageId }, function(event, data){
+    await readSse("regenerate-room-reply-stream", { roomId: roomId, requestId: requestId, messageId: messageId }, function(event, data){
+      if (!isStillActiveRoom(roomId)) return;
       if (event === "delta") {
         accumulated += data.text || "";
         var row = app.querySelector('[data-msg-id="' + messageId + '"] .message-content');
         if (row) row.innerHTML = renderContent(accumulated);
       } else if (event === "final") {
+        if (data.roomId && data.roomId !== roomId) return;
         var current = (boot.activeRoom && boot.activeRoom.messages) || [];
         var finalIdx = current.findIndex(function(m){ return m && m.id === messageId; });
         if (finalIdx >= 0) current[finalIdx] = data.message;
@@ -1215,7 +1233,7 @@
   messageId: btn.dataset.deleteMsg
 })); await reload(); }); }); });
     app.querySelectorAll("[data-regenerate-msg]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamSingleRegenerate(btn.dataset.regenerateMsg); else { mergeActionState(await pageAction("regenerate-last", { messageId: btn.dataset.regenerateMsg })); await reload(); } }); }); });
-    app.querySelectorAll("[data-room-regenerate]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamRoomRegenerate(btn.dataset.roomRegenerate); else { mergeActionState(await pageAction("regenerate-room-reply", { messageId: btn.dataset.roomRegenerate })); await reload(); } }); }); });
+    app.querySelectorAll("[data-room-regenerate]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamRoomRegenerate(btn.dataset.roomRegenerate); else { mergeActionState(await pageAction("regenerate-room-reply", { roomId: activeRoomId(), requestId: makeRequestId("room-regen"), messageId: btn.dataset.roomRegenerate })); await reload(); } }); }); });
     app.querySelectorAll("[data-switch-version]").forEach(function(btn){ btn.addEventListener("click", function(){ if (btn.disabled || Number(btn.dataset.versionIdx) < 0) return; var target = currentMessageTarget(); run(async function(){ mergeActionState(await pageAction("switch-version", { chatId: target.type === "single" ? target.chatId : "", roomId: target.type === "room" ? target.roomId : "", messageId: btn.dataset.switchVersion, versionIdx: btn.dataset.versionIdx })); await reload(); }); }); });
     app.querySelectorAll("[data-edit-msg]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.editingMessageId = btn.dataset.editMsg; render(); }); });
     var cancelEdit = app.querySelector("[data-cancel-edit]");

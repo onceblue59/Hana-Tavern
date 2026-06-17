@@ -1074,6 +1074,104 @@ async function testDeleteInactiveRoomPreservesActiveSession() {
   console.log("  delete-room inactive preserves active session: ok");
 }
 
+
+// ── Room runtime target hardening / generation lock ──
+
+async function testSendRoomMessageUsesExplicitRoomIdOverActiveRoom() {
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const { room: roomA } = await setupRoom(ctx);
+  const { room: roomB } = await setupRoom(ctx);
+
+  await handleAction({ action: "select-room", roomId: roomA.id, ajax: "1" }, ctx);
+
+  const result = await handleAction({ action: "send-room-message", roomId: roomB.id, message: "写入B房间", ajax: "1" }, ctx);
+  assert.equal(result.type, "ajax-ok");
+  assert.equal(result.data.roomId, roomB.id);
+
+  const updatedA = await getRoom(roomA.id, ctx);
+  const updatedB = await getRoom(roomB.id, ctx);
+  assert.equal((updatedA.messages || []).length, 0, "active room A should not receive explicit B message");
+  assert.equal((updatedB.messages || []).length, 1, "explicit room B receives the message");
+  assert.equal(updatedB.messages[0].content, "写入B房间");
+  console.log("  send-room-message explicit roomId beats stale activeRoomId: ok");
+}
+
+async function testGenerateRoomReplyUsesExplicitRoomIdOverActiveRoom() {
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const { room: roomA } = await setupRoom(ctx);
+  const { room: roomB } = await setupRoom(ctx);
+
+  await handleAction({ action: "select-room", roomId: roomA.id, ajax: "1" }, ctx);
+  await appendRoomMessage(roomB, "user", "B房间请求", ctx, { speakerId: "__user", speakerName: "用户" });
+
+  await withTempSettings(ctx, { baseUrl: "https://example.test/v1/", apiKey: "", model: "demo-explicit-room" }, async () => {
+    await withMockFetch(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: "B房间回复。" } }]
+    }), { status: 200, headers: { "content-type": "application/json" } }), async () => {
+      const result = await handleAction({ action: "generate-room-reply", roomId: roomB.id, requestId: "req-explicit-room", ajax: "1" }, ctx);
+      assert.equal(result.type, "ajax-ok");
+      assert.equal(result.data.roomId, roomB.id);
+    });
+  });
+
+  const updatedA = await getRoom(roomA.id, ctx);
+  const updatedB = await getRoom(roomB.id, ctx);
+  assert.equal((updatedA.messages || []).filter((m) => m.role === "assistant").length, 0, "active room A should not receive explicit B reply");
+  assert.equal((updatedB.messages || []).filter((m) => m.role === "assistant").length, 1, "explicit room B receives assistant reply");
+  assert.equal(updatedB.runtime?.generating, undefined, "generation lock should be released after success");
+  console.log("  generate-room-reply explicit roomId beats stale activeRoomId: ok");
+}
+
+async function testGenerateRoomReplyRejectsActiveGenerationLock() {
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const { room } = await setupRoom(ctx);
+  const withMessage = (await appendRoomMessage(room, "user", "测试锁", ctx, { speakerId: "__user", speakerName: "用户" })).room;
+  await writeRoom({
+    ...withMessage,
+    runtime: {
+      generating: true,
+      generationRequestId: "other-request",
+      generatingSpeakerId: withMessage.currentSpeakerId,
+      generationStartedAt: new Date().toISOString()
+    }
+  }, ctx);
+
+  try {
+    await handleAction({ action: "generate-room-reply", roomId: room.id, requestId: "new-request", ajax: "1" }, ctx);
+    assert.fail("generate should reject active generation lock");
+  } catch (error) {
+    assert.ok(String(error.message || error).includes("正在生成"), error.message);
+  }
+  console.log("  generate-room-reply rejects active room generation lock: ok");
+}
+
+async function testGenerateRoomReplyClearsGenerationLockOnFailure() {
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const { room } = await setupRoom(ctx);
+  await appendRoomMessage(room, "user", "测试失败清锁", ctx, { speakerId: "__user", speakerName: "用户" });
+
+  await withTempSettings(ctx, { baseUrl: "https://example.test/v1/", apiKey: "", model: "demo-lock-fail" }, async () => {
+    await withMockFetch(async () => {
+      throw new Error("API failed");
+    }, async () => {
+      try {
+        await handleAction({ action: "generate-room-reply", roomId: room.id, requestId: "req-fail-lock", ajax: "1" }, ctx);
+        assert.fail("Should have thrown");
+      } catch (error) {
+        assert.ok(error, "expected API failure");
+      }
+    });
+  });
+
+  const updated = await getRoom(room.id, ctx);
+  assert.equal(updated.runtime?.generating, undefined, "generation lock should be cleared after failure");
+  console.log("  generate-room-reply clears generation lock on failure: ok");
+}
+
 // ── Run tests ──
 
 const tests = [
@@ -1107,6 +1205,11 @@ const tests = [
   testNewRoomChatArchivesCurrentMessages,
   testSelectRoomChatRestoresArchivedWindow,
   testRoomChatActionsUseCurrentSessionFallback,
+  // ── Room runtime hardening ──
+  testSendRoomMessageUsesExplicitRoomIdOverActiveRoom,
+  testGenerateRoomReplyUsesExplicitRoomIdOverActiveRoom,
+  testGenerateRoomReplyRejectsActiveGenerationLock,
+  testGenerateRoomReplyClearsGenerationLockOnFailure,
   // ── Member management ──
   testAddMemberAppendsToMemberIds,
   testAddMemberRejectsNonexistentCharacter,
