@@ -95,21 +95,24 @@
     return saveBlobProduced(fileName, function(){ return blob; }, pickerTypes);
   }
   async function saveBlobProduced(fileName, createBlob, pickerTypes) {
-    if (window.showSaveFilePicker) {
-      try {
-        var handle = await window.showSaveFilePicker({ suggestedName: fileName, types: pickerTypes || [] });
-        var blob = await createBlob();
-        var writable = await handle.createWritable();
-        await writable.write(blob);
-        await writable.close();
-        return "picker";
-      } catch (error) {
-        if (error && error.name === "AbortError") return "cancelled";
-      }
+    if (typeof window.showSaveFilePicker !== "function") {
+      throw new Error("当前 Hana / 浏览器 iframe 没有开放系统保存文件对话框，已阻止静默下载。请在 Hana 宿主中开放 File System Access 保存能力后重试。");
     }
-    var fallbackBlob = await createBlob();
-    downloadBlob(fileName, fallbackBlob);
-    return "download";
+    try {
+      var handle = await window.showSaveFilePicker({
+        suggestedName: fileName,
+        types: pickerTypes || [],
+        excludeAcceptAllOption: false
+      });
+      var blob = await createBlob();
+      var writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return "picker";
+    } catch (error) {
+      if (error && error.name === "AbortError") return "cancelled";
+      throw error;
+    }
   }
   function downloadJson(fileName, payload) {
     downloadBlob(fileName, new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" }));
@@ -1654,8 +1657,22 @@
     if (buffer.trim()) packet(buffer);
   }
 
+  function ensureFloatingDismissBound() {
+    if (ui._floatingDismissBound) return;
+    ui._floatingDismissBound = true;
+    document.addEventListener("click", function(e){
+      if (!ui.characterExportMenuId) return;
+      var target = e.target;
+      if (target && target.closest && target.closest(".character-export-wrap")) return;
+      ui.characterExportMenuId = "";
+      ui.characterExportStatus = "";
+      render();
+    });
+  }
+
   function bind() {
     if (!app) return;
+    ensureFloatingDismissBound();
     app.querySelectorAll("[data-tab]").forEach(function(btn){
       btn.addEventListener("click", function(){ ui.tab = btn.dataset.tab; ui.charMenu = false; if (ui.tab === "settings") ui.settingsPanel = "general"; if (ui.tab === "single") ui.inspector = "character"; render(); });
     });
@@ -1785,21 +1802,20 @@
         var payload = characterExportPayload(ch);
         var baseName = safeFileName(payload.name || payload.id, "character");
         try {
-          setBusy(true);
           var result;
           if (format === "png") {
             result = await saveBlobProduced(baseName + ".png", function(){ return characterPngBlob(ch, payload); }, [{ description: "PNG 角色卡", accept: { "image/png": [".png"] } }]);
           } else {
             result = await saveJson(baseName + ".json", payload);
           }
-          if (result !== "cancelled") {
-            ui.characterExportStatus = result === "picker" ? "已保存。" : "已下载。";
+          if (result === "picker") {
+            ui.characterExportStatus = "已保存。";
+          } else if (result === "cancelled") {
+            ui.characterExportStatus = "已取消。";
           }
         } catch (error) {
           showError(error);
           return;
-        } finally {
-          setBusy(false);
         }
         render();
       });
