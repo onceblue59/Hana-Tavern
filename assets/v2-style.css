@@ -485,8 +485,11 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
 .chat-history-modal { display: grid; gap: 12px; }
 .history-list { display: grid; gap: 8px; max-height: 52vh; overflow: auto; padding-right: 2px; }
 .history-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.025); color: var(--text); }
+button.history-row { width: 100%; cursor: pointer; font: inherit; text-align: left; }
+button.history-row:hover { border-color: rgba(var(--accent-rgb),.34); background: rgba(var(--accent-rgb),.045); }
 .history-row.active { border-color: rgba(var(--accent-rgb),.46); background: rgba(var(--accent-rgb),.07); }
 .history-row input { width: auto; }
+.history-dot { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 22px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; }
 .history-main { min-width: 0; display: grid; gap: 3px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
 .history-main strong, .history-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .history-main span, .history-row span { color: var(--muted); font-size: 11px; }

@@ -23,7 +23,8 @@
     singleDraft: "",
     roomDraft: "",
     composerMenuOpen: false,
-    inputMode: "character"
+    inputMode: "character",
+    pendingActDivider: null
   };
 
   function h(value) {
@@ -343,8 +344,14 @@
       '</div>';
   }
   function messagesForCurrent() {
-    if (currentMode() === "room") return (boot.activeRoom && boot.activeRoom.messages) || [];
-    return (boot.activeChat && boot.activeChat.messages) || [];
+    var mode = currentMode();
+    var base = mode === "room" ? ((boot.activeRoom && boot.activeRoom.messages) || []) : ((boot.activeChat && boot.activeChat.messages) || []);
+    var pending = ui.pendingActDivider;
+    if (pending && pending.type === mode) {
+      var activeId = mode === "room" ? (boot.activeRoom && boot.activeRoom.id) : (boot.activeChat && boot.activeChat.id);
+      if (!pending.id || String(pending.id) === String(activeId || "")) return base.concat([pending.message]);
+    }
+    return base;
   }
   function renderMessages() {
     var target = currentMessageTarget();
@@ -726,6 +733,7 @@
       title = "🧠 上下文与长效记忆";
       body = '<form class="modal-form context-memory-form" data-save-context-memory>' +
         '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">' +
+        '<input type="hidden" name="roomId" value="' + attr(boot.activeRoom && boot.activeRoom.id || "") + '">' +
         '<label>故事概要<textarea name="storySummary" placeholder="保存到当前聊天/房间，用于压缩当前主线、时间线、核心事件。">' + h(currentStorySummary()) + '</textarea></label>' +
         '<div class="context-summary-tools"><button type="button" class="button" data-summarize-context>AI 生成概要 / 更新概要</button><span class="context-summary-status" data-context-summary-status></span></div>' +
         '<label>全局长效记忆<textarea name="globalMemory" placeholder="保存到全局设置，用于固定宏观设定、世界观、长期规则。">' + h(ms.globalMemory || "") + '</textarea></label>' +
@@ -735,7 +743,10 @@
     } else if (modal.type === "new-act") {
       title = "🪄 时光流转 / 新篇章";
       var scopeText = currentMode() === "room" ? "当前房间" : "当前单聊";
-      body = '<form class="modal-form new-act-form" data-advance-act>' +
+      var actTargetHidden = currentMode() === "room"
+        ? '<input type="hidden" name="roomId" value="' + attr(boot.activeRoom && boot.activeRoom.id || "") + '">'
+        : '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">';
+      body = '<form class="modal-form new-act-form" data-advance-act>' + actTargetHidden +
         '<p class="modal-note">系统会先把' + h(scopeText) + '现有消息合并进故事概要，然后在聊天区插入一条居中的篇章分割线。完整历史仍然保留，但分割线之前的消息不再作为最近消息窗口进入后续 prompt。</p>' +
         '<label>上一幕标题 / 分割线文字<input name="actTitle" maxlength="80" placeholder="例如：第一幕：酒馆风波"></label>' +
         '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary" data-advance-act-submit>总结旧剧情并开启下一幕</button></div>' +
@@ -746,9 +757,9 @@
         var room = boot.activeRoom;
         if (room) {
           var roomSessions = roomChatSessions(room);
-          var currentRow = '<label class="history-row active"><input type="radio" name="roomChatHistory" checked><div class="history-main"><strong>当前窗口 · ' + h(roomTitle(room)) + '</strong><span>' + h(shortDate(room.updatedAt)) + '</span><small>' + h(chatPreview(room)) + '</small></div></label>';
+          var currentRow = '<button type="button" class="history-row active room-history-row" data-select-room-chat="__current"><span class="history-dot">当前</span><div class="history-main"><strong>当前窗口 · ' + h(roomTitle(room)) + '</strong><span>' + h(shortDate(room.updatedAt)) + ' · ' + h((room.messages || []).length) + ' 条</span><small>' + h(chatPreview(room)) + '</small></div></button>';
           var sessionRows = roomSessions.map(function(session){
-            return '<label class="history-row"><input type="radio" name="roomChatHistory" value="' + attr(session.id) + '"><button type="button" class="history-main" data-select-room-chat="' + attr(session.id) + '"><strong>' + h(roomChatTitle(session)) + '</strong><span>' + h(shortDate(session.updatedAt || session.createdAt)) + ' · ' + h(session.messageCount || ((session.messages || []).length)) + ' 条</span><small>' + h(roomChatPreview(session)) + '</small></button></label>';
+            return '<button type="button" class="history-row room-history-row" data-select-room-chat="' + attr(session.id) + '"><span class="history-dot">旧</span><div class="history-main"><strong>' + h(roomChatTitle(session)) + '</strong><span>' + h(shortDate(session.updatedAt || session.createdAt)) + ' · ' + h(session.messageCount || ((session.messages || []).length)) + ' 条</span><small>' + h(roomChatPreview(session)) + '</small></div></button>';
           }).join("");
           body = '<div class="chat-history-modal room-history-modal"><div class="history-list">' + currentRow + (sessionRows || '<div class="empty slim">暂无归档的旧房间聊天。</div>') + '</div><div class="history-footer"><button type="button" class="button" data-export-room-history>导出当前房间记录</button><button type="button" class="button danger" data-new-room-chat>新建房间聊天</button><button type="button" class="button" data-import-room-history>导入</button><input type="file" hidden accept=".json,application/json,text/json" data-room-history-import-input></div></div>';
         } else {
@@ -1229,15 +1240,35 @@
         var submit = f.querySelector("[data-advance-act-submit]");
         var status = f.querySelector("[data-advance-act-status]");
         var originalText = submit ? submit.textContent : "";
+        var mode = currentMode();
+        var activeId = mode === "room" ? (boot.activeRoom && boot.activeRoom.id) : (boot.activeChat && boot.activeChat.id);
+        var pendingText = "—— 正在总结上一幕并开启新篇章… ——";
         if (submit) submit.textContent = "正在总结并开启…";
         if (status) status.textContent = "正在压缩上一幕并写入篇章分割线，请等待结果返回。";
+        ui.pendingActDivider = {
+          type: mode,
+          id: activeId || "",
+          message: {
+            id: "pending-act-divider",
+            role: "user",
+            content: pendingText,
+            speakerId: "__narration",
+            speakerName: "旁白",
+            kind: "act-divider",
+            createdAt: new Date().toISOString()
+          }
+        };
+        ui.modal = null;
+        render();
+        setTimeout(function(){ scrollDown(true); }, 0);
         run(async function(){
           try {
             mergeActionState(await pageAction("advance-act", fd));
-            ui.modal = null;
+            ui.pendingActDivider = null;
             await reload();
             scrollDown(true);
           } finally {
+            ui.pendingActDivider = null;
             if (submit) submit.textContent = originalText;
           }
         });

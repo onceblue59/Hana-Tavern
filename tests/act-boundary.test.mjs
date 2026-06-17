@@ -109,4 +109,50 @@ function makeMessages(count, prefix = "旧消息") {
   console.log("  advance-act room boundary: ok");
 }
 
+// ── advance-act: visible room wins over stale currentSession ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const singleChar = await createCharacter({ name: "单聊角色", prompt: "测试" }, ctx);
+  const chat = await createChat(singleChar, ctx);
+  const charA = await createCharacter({ name: "琉璃川", prompt: "测试" }, ctx);
+  const charB = await createCharacter({ name: "莫宁", prompt: "测试" }, ctx);
+  const room = await createRoom({ title: "黑猫酒馆", memberIds: [charA.id, charB.id] }, ctx);
+  await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4,
+    userName: "星殇"
+  }, ctx);
+  await writeRoom({
+    ...room,
+    contextMemory: { storySummary: "旧房间概要。" },
+    messages: makeMessages(3, "可见房间前幕").map((msg, index) => ({
+      ...msg,
+      speakerId: index % 2 ? charA.id : "__user",
+      speakerName: index % 2 ? "琉璃川" : "星殇"
+    }))
+  }, ctx);
+  await writeState({
+    ...setSessionUpdate({ type: "single", id: singleChar.id }, { chatId: chat.id }),
+    activeMode: "group",
+    activeRoomId: room.id
+  }, ctx);
+
+  await withMockFetch(async () => {
+    return new Response(JSON.stringify({ choices: [{ message: { content: "房间新概要：可见房间已收束。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "advance-act", ajax: "1", actTitle: "第一幕：房间优先" }, ctx);
+    assert.equal(result.type, "ajax-ok");
+  });
+
+  const savedRoom = await getRoom(room.id, ctx);
+  const savedChat = await getChat(chat.id, ctx);
+  assert.equal(savedRoom.messages.at(-1).kind, "act-divider", "advance-act should update the visible room");
+  assert.equal(savedRoom.messages.at(-1).content, "—— 以上为第一幕：房间优先 ——");
+  assert.equal(savedRoom.contextMemory.storySummary, "房间新概要：可见房间已收束。");
+  assert.equal((savedChat.messages || []).length, 0, "stale single currentSession must not receive the divider");
+  console.log("  advance-act visible room over stale currentSession: ok");
+}
+
 console.log("act-boundary tests ok");

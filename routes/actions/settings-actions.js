@@ -16,8 +16,27 @@ export const actions = new Set([
   "advance-act"
 ]);
 
+function resolveContextActionSession(body, state = {}) {
+  const explicitRoomId = String(field(body, "roomId") || "").trim();
+  if (explicitRoomId) return { type: "room", id: explicitRoomId };
+
+  // In the V2 app shell some older UI paths can leave currentSession stale while
+  // the legacy fields already point at the visible room. Context actions must
+  // affect the room the user is currently viewing, not a stale previous single chat.
+  if (state.activeMode === "group" && state.activeRoomId) {
+    return { type: "room", id: state.activeRoomId };
+  }
+
+  const explicitChatId = String(field(body, "chatId") || "").trim();
+  const session = resolveSession(state);
+  if (explicitChatId) {
+    return { type: "single", id: state.activeCharacterId || session?.id || "", chatId: explicitChatId };
+  }
+  return session;
+}
+
 async function resolveSingleChatForSummary(body, state, session, ctx) {
-  const requestedChatId = String(field(body, "chatId") || state.activeChatId || "").trim();
+  const requestedChatId = String(field(body, "chatId") || session?.chatId || state.activeChatId || "").trim();
   let chat = requestedChatId ? await getChat(requestedChatId, ctx) : null;
   if (!chat && session?.id) {
     chat = (await listChatsForCharacter(session.id, ctx))[0] || null;
@@ -158,7 +177,7 @@ export async function handleSettingsAction(action, body, ctx = {}) {
   if (action === "summarize-context") {
     const settings = await readSettings(ctx);
     const state = await readState(ctx);
-    const session = state.currentSession || resolveSession(state);
+    const session = resolveContextActionSession(body, state);
     if (!session?.type || !session.id) throw new Error("当前会话不存在，无法生成上下文概要。");
 
     if (session.type === "room") {
@@ -219,7 +238,7 @@ export async function handleSettingsAction(action, body, ctx = {}) {
   if (action === "advance-act") {
     const settings = await readSettings(ctx);
     const state = await readState(ctx);
-    const session = state.currentSession || resolveSession(state);
+    const session = resolveContextActionSession(body, state);
     if (!session?.type || !session.id) throw new Error("当前会话不存在，无法开启新篇章。");
 
     const title = field(body, "actTitle") || field(body, "title") || "";
