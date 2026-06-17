@@ -47,6 +47,7 @@
     editingMessageId: "",
     settingsPanel: "general",
     characterDetailOpen: false,
+    userDrawerOpen: false,
     deleteCharacterConfirmId: "",
     deleteRoomConfirmId: "",
     deleteWorldBookConfirmId: "",
@@ -120,6 +121,17 @@
     }
     if (!entity.id || !entity.avatarPath) return "";
     return routeUrl("/avatar/" + encodeURIComponent(entity.id) + "?v=" + encodeURIComponent(entity.avatarUpdatedAt || entity.updatedAt || entity.avatarPath || ""));
+  }
+  function backgroundUrl(character) {
+    if (!character || !character.id || !character.backgroundPath) return "";
+    return routeUrl("/background/" + encodeURIComponent(character.id) + "?v=" + encodeURIComponent(character.backgroundUpdatedAt || character.updatedAt || character.backgroundPath || ""));
+  }
+  function renderCharacterBackgroundLayer() {
+    var ch = currentMode() === "single" ? boot.activeCharacter : null;
+    var url = backgroundUrl(ch);
+    if (!url) return "";
+    var blur = Math.max(0, Math.min(20, Number(ch.backgroundBlur) || 0));
+    return '<div class="chat-bg-layer" aria-hidden="true" style="background-image:url(' + attr(url) + ');filter:blur(' + blur + 'px);"></div><div class="chat-bg-scrim" aria-hidden="true"></div>';
   }
   function avatar(entity, cls, kind) {
     entity = entity || {};
@@ -750,7 +762,7 @@
       '<button class="send-btn"' + disabledSingle + ' title="发送">➤</button></form>';
   }
   function renderCenter() {
-    return '<main class="center-chat ' + (currentMode() === "room" ? "room-chat" : "single-chat") + '">' + renderHeader() + '<section class="messages" id="messages">' + renderMessages() + '</section>' + renderComposer() + '</main>';
+    return '<main class="center-chat ' + (currentMode() === "room" ? "room-chat" : "single-chat") + '">' + renderCharacterBackgroundLayer() + '<div class="chat-foreground">' + renderHeader() + '<section class="messages" id="messages">' + renderMessages() + '</section>' + renderComposer() + '</div></main>';
   }
 
   function renderBrand() {
@@ -857,8 +869,10 @@
 
   function renderUserSummary() {
     var s = boot.settings || {};
-    return '<section class="inspector-section user-summary"><div class="section-head"><span>👥 用户设定</span><button class="chevron" data-open-user>星殇</button></div>' +
-      '<button class="user-line" data-open-user>' + avatar(s, "large", "user") + '<span>' + h(s.userName || "星殇") + '</span></button></section>';
+    var open = !!ui.userDrawerOpen;
+    return '<section class="inspector-section user-summary' + (open ? ' open' : '') + '"><button type="button" class="section-head user-summary-head" data-open-user aria-expanded="' + (open ? 'true' : 'false') + '"><span>👥 用户设定</span><span class="chevron">' + (open ? '收起' : h(s.userName || "星殇")) + '</span></button>' +
+      '<button type="button" class="user-line" data-open-user>' + avatar(s, "large", "user") + '<span>' + h(s.userName || "星殇") + '</span></button>' +
+      (open ? renderUserEditor(true) : '') + '</section>';
   }
   function renderCharacterCards() {
     var chars = boot.characters || [];
@@ -898,17 +912,16 @@
       '<div class="button-row"><button class="button primary">保存角色</button>' +
       deleteButton + '</div></form></section>';
   }
-  function renderUserEditor() {
+  function renderUserEditor(inline) {
     var s = boot.settings || {};
-    return '<section class="inspector-section user-editor"><form data-save-user>' +
-      '<div class="editor-title-row">' + avatar(s, "large", "user") + '<strong>' + h(s.userName || "星殇") + '</strong></div>' +
+    return '<section class="' + (inline ? 'user-editor-inline' : 'inspector-section user-editor') + '"><form data-save-user>' +
+      (inline ? '' : '<div class="editor-title-row">' + avatar(s, "large", "user") + '<strong>' + h(s.userName || "星殇") + '</strong></div>') +
       '<label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="userAvatarFile" accept="image/*"></label>' +
       '<label>名称<input name="userName" value="' + attr(s.userName || "星殇") + '"></label>' +
       '<details class="fold" open><summary>基础设定</summary><textarea name="userPersona" placeholder="例如:用户的称呼、身份、与角色的关系、对话边界等">' + h(s.userPersona || "") + '</textarea></details>' +
       '<button class="button primary user-save">保存用户</button></form></section>';
   }
   function renderSingleRight() {
-    if (ui.inspector === "user") return '<aside class="right-inspector"><div data-dock-content="single">' + renderUserEditor() + '</div></aside>';
     var showEditor = ui.inspector === "character" && ui.characterDetailOpen && boot.activeCharacter;
     var editor = ui.inspector === "newCharacter" ? renderCharacterEditor({}, true) : (showEditor ? renderCharacterEditor(boot.activeCharacter, false) : '');
     return '<aside class="right-inspector"><div data-dock-content="single">' + renderUserSummary() + renderCharacterCards() + editor + '<button class="open-room-btn" data-open-modal="create-room">🏠 开房间</button></div></aside>';
@@ -1496,8 +1509,9 @@
     app.querySelectorAll("[data-select-room]").forEach(function(btn){
       btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("select-room", { roomId: btn.dataset.selectRoom })); ui.tab = "rooms"; render(); }); });
     });
-    var openUser = app.querySelector("[data-open-user]");
-    if (openUser) openUser.addEventListener("click", function(){ ui.inspector = "user"; ui.charMenu = false; render(); });
+    app.querySelectorAll("[data-open-user]").forEach(function(openUser){
+      openUser.addEventListener("click", function(e){ e.preventDefault(); ui.userDrawerOpen = !ui.userDrawerOpen; ui.charMenu = false; if (ui.inspector === "user") ui.inspector = "character"; render(); });
+    });
     var toggleCharMenu = app.querySelector("[data-toggle-character-menu]");
     if (toggleCharMenu) toggleCharMenu.addEventListener("click", function(e){ e.stopPropagation(); ui.charMenu = !ui.charMenu; render(); });
     var newChar = app.querySelector("[data-new-character]");
@@ -1537,14 +1551,29 @@
         e.preventDefault();
         e.stopPropagation();
         var characterId = btn.dataset.exportCharacter;
-        run(async function(){
-          var data = await pageAction("export-character", { characterId: characterId });
-          var actionData = data.actionData || (data.result && data.result.data) || data;
-          var exported = actionData && actionData.character;
-          if (!exported) throw new Error("导出失败：角色数据为空。");
-          var fileName = (actionData && actionData.fileName) || (safeFileName(exported.name || characterId, "character") + ".json");
-          downloadJson(fileName, exported);
-        });
+        var ch = byId(boot.characters || [], characterId) || (boot.activeCharacter && boot.activeCharacter.id === characterId ? boot.activeCharacter : null);
+        if (!ch) return showError(new Error("导出失败：角色不存在。"));
+        var exported = {
+          kind: "CharacterCard",
+          version: Number(ch.version) || 1,
+          id: ch.id || "",
+          name: ch.name || "",
+          userIdentity: ch.userIdentity || "",
+          prompt: ch.prompt || "",
+          greeting: ch.greeting || "",
+          scenario: ch.scenario || "",
+          exampleDialogue: ch.exampleDialogue || "",
+          creatorNotes: ch.creatorNotes || "",
+          tags: Array.isArray(ch.tags) ? ch.tags : [],
+          avatarPath: ch.avatarPath || "",
+          avatarUpdatedAt: ch.avatarUpdatedAt || "",
+          backgroundPath: ch.backgroundPath || "",
+          backgroundBlur: Number(ch.backgroundBlur) || 0,
+          createdAt: ch.createdAt || "",
+          updatedAt: ch.updatedAt || "",
+          exportedAt: new Date().toISOString()
+        };
+        downloadJson(safeFileName(exported.name || characterId, "character") + ".json", exported);
       });
     });
     app.querySelectorAll("[data-delete-character]").forEach(function(btn){
@@ -1952,7 +1981,7 @@
     })();
     ;(function(){
       var f = app.querySelector("[data-save-user]");
-      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-user-profile", fd)); ui.inspector = "character"; await reload(); }); });
+      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-user-profile", fd)); ui.userDrawerOpen = true; await reload(); ui.userDrawerOpen = true; }); });
     })();
     ;(function(){
       var btn = app.querySelector("[data-test-model]");

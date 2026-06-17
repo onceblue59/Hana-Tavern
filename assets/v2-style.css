@@ -151,7 +151,10 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
 .room-x:hover { background: rgba(255,255,255,.06); color: #ffb4b4; }
 .mode-badge { flex: 0 0 auto; padding: 1px 7px; border-radius: 6px; background: rgba(255,255,255,.08); color: var(--accent-strong); font-size: 11px; font-weight: 650; }
 
-.center-chat { min-width: 0; min-height: 0; display: grid; grid-template-rows: var(--chat-header-height) minmax(0,1fr) auto; background: transparent; }
+.center-chat { min-width: 0; min-height: 0; position: relative; overflow: hidden; background: transparent; }
+.chat-foreground { position: relative; z-index: 1; min-width: 0; min-height: 0; height: 100%; display: grid; grid-template-rows: var(--chat-header-height) minmax(0,1fr) auto; }
+.chat-bg-layer { position: absolute; inset: -24px; z-index: 0; background-position: center; background-size: cover; opacity: .34; transform: scale(1.04); pointer-events: none; }
+.chat-bg-scrim { position: absolute; inset: 0; z-index: 0; background: linear-gradient(180deg, rgba(14,15,25,.72), rgba(14,15,25,.82)); pointer-events: none; }
 .center-chat.single-chat, .center-chat.room-chat { grid-template-rows: var(--single-chat-header-height) minmax(0,1fr) auto; }
 .chat-header { height: var(--chat-header-height); display: grid; grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr); align-items: center; padding: 0 18px; border-bottom: 1px solid var(--line-soft); background: rgba(10,10,16,.36); }
 .single-chat .chat-header, .room-chat .chat-header { height: var(--single-chat-header-height); }
@@ -244,7 +247,7 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
 .editor-upload-row .upload-line { margin-bottom: 0; }
 .upload-action { width: auto; min-height: 0; border: 0; border-radius: 0; background: transparent; padding: 0; color: var(--accent-strong); font-size: 13px; line-height: 1.2; }
 .upload-action:hover { color: var(--text); text-decoration: underline; }
-.file-hidden { display: none; }
+.file-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .character-editor form, .user-editor form { display: grid; gap: 14px; }
 .fold { display: grid; gap: 8px; }
 .fold summary { cursor: pointer; font-size: 16px; font-weight: 850; color: var(--text); margin: 6px 0 8px; }
@@ -564,3 +567,8 @@ button.history-row:hover { border-color: rgba(var(--accent-rgb),.34); background
 .world-book-draft-card p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .world-book-io-tools { display: grid; gap: 8px; }
 .world-book-io-tools label { display: grid; gap: 5px; }
+
+.user-summary.open .user-line { margin-bottom: 10px; }
+.user-editor-inline { border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.user-editor-inline form { display: grid; gap: 9px; }
+.user-editor-inline .user-save { width: 100%; }
