@@ -155,4 +155,80 @@ function makeMessages(count, prefix = "旧消息") {
   console.log("  advance-act visible room over stale currentSession: ok");
 }
 
+// ── advance-act: empty summary response still appends divider and advances boundary ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "Alpha", prompt: "test" }, ctx);
+  const chat = await createChat(character, ctx);
+  await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4
+  }, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "old single summary" },
+    messages: makeMessages(3, "single-empty-summary-")
+  }, ctx);
+  await writeState({ ...setSessionUpdate({ type: "single", id: character.id }, { chatId: chat.id }) }, ctx);
+
+  await withMockFetch(async () => {
+    return new Response(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "advance-act", ajax: "1", actTitle: "Act Zero", chatId: chat.id }, ctx);
+    assert.equal(result.type, "ajax-ok");
+    assert.equal(result.data.summarized, false);
+    assert.ok(result.data.summaryError, "empty summary error should be reported without failing the action");
+  });
+
+  const saved = await getChat(chat.id, ctx);
+  assert.equal(saved.messages.length, 4);
+  assert.equal(saved.messages.at(-1).kind, "act-divider");
+  assert.ok(saved.messages.at(-1).content.includes("Act Zero"));
+  assert.equal(saved.contextMemory.storySummary, "old single summary");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 3);
+  console.log("  advance-act empty single summary still appends divider: ok");
+}
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const charA = await createCharacter({ name: "Room A", prompt: "test" }, ctx);
+  const charB = await createCharacter({ name: "Room B", prompt: "test" }, ctx);
+  const room = await createRoom({ title: "Room Empty Summary", memberIds: [charA.id, charB.id] }, ctx);
+  await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4
+  }, ctx);
+  await writeRoom({
+    ...room,
+    contextMemory: { storySummary: "old room summary" },
+    messages: makeMessages(2, "room-empty-summary-").map((msg, index) => ({
+      ...msg,
+      speakerId: index % 2 ? charA.id : "__user",
+      speakerName: index % 2 ? "Room A" : "User"
+    }))
+  }, ctx);
+  await writeState({ ...setSessionUpdate({ type: "room", id: room.id }) }, ctx);
+
+  await withMockFetch(async () => {
+    return new Response(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "advance-act", ajax: "1", actTitle: "Room Act Zero", roomId: room.id }, ctx);
+    assert.equal(result.type, "ajax-ok");
+    assert.equal(result.data.summarized, false);
+    assert.ok(result.data.summaryError, "empty room summary error should be reported without failing the action");
+  });
+
+  const saved = await getRoom(room.id, ctx);
+  assert.equal(saved.messages.length, 3);
+  assert.equal(saved.messages.at(-1).kind, "act-divider");
+  assert.ok(saved.messages.at(-1).content.includes("Room Act Zero"));
+  assert.equal(saved.contextMemory.storySummary, "old room summary");
+  assert.equal(saved.contextMemory.summarizedMessageCount, 2);
+  console.log("  advance-act empty room summary still appends divider: ok");
+}
+
 console.log("act-boundary tests ok");

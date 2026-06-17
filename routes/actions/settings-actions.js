@@ -253,6 +253,7 @@ export async function handleSettingsAction(action, body, ctx = {}) {
         data: {
           storySummary: result.storySummary || "",
           summarized: !!result.summarized,
+          summaryError: result.summaryError || "",
           summarizedMessageCount: result.splitIndex || 0,
           divider: result.divider || null
         }
@@ -267,6 +268,7 @@ export async function handleSettingsAction(action, body, ctx = {}) {
         data: {
           storySummary: result.storySummary || "",
           summarized: !!result.summarized,
+          summaryError: result.summaryError || "",
           summarizedMessageCount: result.splitIndex || 0,
           divider: result.divider || null
         }
