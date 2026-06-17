@@ -7,6 +7,7 @@ import { field } from "./actions/utils.js";
 import { enrichMessage } from "../lib/message-renderer.js";
 import { createRenderContext } from "../lib/render-context.js";
 import { applyRegexRules } from "../lib/rules.js";
+import { resolveWorldBookActivationForPrompt } from "../lib/world-book.js";
 import {
   resolveRoomSpeaker,
   advanceRoomTurnAfterAssistant,
@@ -60,6 +61,25 @@ function queueAutoSummaryRoom(room, members, settings, ctx) {
     .catch((error) => {
       console.warn("[hana] auto summary helper unavailable:", error?.message || String(error));
     });
+}
+
+async function settingsWithRoomWorldBook(room, character, members, settings = {}, ctx = {}, history = null) {
+  const activation = await resolveWorldBookActivationForPrompt({
+    ctx,
+    settings,
+    room,
+    character,
+    roomMembers: members,
+    history: Array.isArray(history) ? history : room?.messages || []
+  }).catch(() => null);
+  if (!activation) return settings;
+  return {
+    ...settings,
+    activeWorldBookEntries: activation.activeWorldBookEntries,
+    worldBookActivationPreview: activation.worldBookActivationPreview,
+    worldBookBooks: activation.books,
+    worldBookPrompt: activation.worldBookPrompt
+  };
 }
 
 function resolveRoomIdForStream(body = {}, state = {}) {
@@ -145,8 +165,9 @@ function streamRoomReplyResponse(body, ctx = {}) {
           { requestId, speakerId: character.id }
         ), ctx);
 
-        // Build prompt with System Rules
-        const promptMessages = buildRoomReplyMessages({ ...room, messages: history }, character, members, settings);
+        // Build prompt with System Rules + active world-book entries from loaded lore packs.
+        const promptSettings = await settingsWithRoomWorldBook(room, character, members, settings, ctx, history);
+        const promptMessages = buildRoomReplyMessages({ ...room, messages: history }, character, members, promptSettings);
 
         send("context", {
           roomId: room.id,

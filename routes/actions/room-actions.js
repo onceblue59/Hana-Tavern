@@ -13,6 +13,7 @@ import { createRenderContext } from "../../lib/render-context.js";
 import { applyRegexRules } from "../../lib/rules.js";
 import { buildRoomReplyMessages as buildRoomPromptMessages, buildRoomReplyMessagesFromHistory as buildRoomPromptMessagesFromHistory } from "../../lib/room-prompt.js";
 import { enrichMessage } from "../../lib/message-renderer.js";
+import { resolveWorldBookActivationForPrompt } from "../../lib/world-book.js";
 import {
   resolveRoomSpeaker,
   advanceRoomTurnAfterAssistant,
@@ -68,6 +69,25 @@ function queueAutoSummaryRoom(room, members, settings, ctx) {
     .catch((error) => {
       console.warn("[hana] auto summary helper unavailable:", error?.message || String(error));
     });
+}
+
+async function settingsWithRoomWorldBook(room, character, members, settings = {}, ctx = {}, history = null) {
+  const activation = await resolveWorldBookActivationForPrompt({
+    ctx,
+    settings,
+    room,
+    character,
+    roomMembers: members,
+    history: Array.isArray(history) ? history : room?.messages || []
+  }).catch(() => null);
+  if (!activation) return settings;
+  return {
+    ...settings,
+    activeWorldBookEntries: activation.activeWorldBookEntries,
+    worldBookActivationPreview: activation.worldBookActivationPreview,
+    worldBookBooks: activation.books,
+    worldBookPrompt: activation.worldBookPrompt
+  };
 }
 
 function renderContextForRoom(room, members, settings = {}, state = {}, extra = {}) {
@@ -399,8 +419,9 @@ export async function handleRoomAction(action, body, ctx = {}) {
     ), ctx);
 
     try {
-      // Build prompt
-      const promptMessages = buildRoomReplyMessages(room, character, members, settings);
+      // Build prompt with active world-book entries from the current loaded lore packs.
+      const promptSettings = await settingsWithRoomWorldBook(room, character, members, settings, ctx);
+      const promptMessages = buildRoomReplyMessages(room, character, members, promptSettings);
       const rawReply = await callModelAPI(promptMessages, settings);
       const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
 
@@ -482,7 +503,8 @@ export async function handleRoomAction(action, body, ctx = {}) {
     try {
       // Build history up to (but not including) the target message
       const historySlice = (room.messages || []).slice(0, target.index);
-      const promptMessages = buildRoomReplyMessages({ ...room, messages: historySlice }, character, members, settings);
+      const promptSettings = await settingsWithRoomWorldBook(room, character, members, settings, ctx, historySlice);
+      const promptMessages = buildRoomReplyMessages({ ...room, messages: historySlice }, character, members, promptSettings);
 
       const rawReply = await callModelAPI(promptMessages, settings);
       const reply = applyRegexRules(settings.regexRules, rawReply, "ai");

@@ -427,7 +427,7 @@
     var preview = worldBookActivationPreview();
     var active = activeWorldBookEntries();
     var sourceLabels = (preview.matchSources || []).map(function(source){ return source.label; }).filter(Boolean);
-    var status = '<div class="context-summary-meter world-book-activation-meter"><strong>本轮预览激活 ' + h(preview.activeEntryCount == null ? active.length : preview.activeEntryCount) + ' / ' + h(preview.candidateEntryCount == null ? loadedWorldBookEntries().length : preview.candidateEntryCount) + ' 条设定</strong><span>来源：' + h(sourceLabels.length ? sourceLabels.join('、') : '暂无可匹配上下文') + ' · 当前仍只是预览，暂不注入 prompt</span></div>';
+    var status = '<div class="context-summary-meter world-book-activation-meter"><strong>本轮预览激活 ' + h(preview.activeEntryCount == null ? active.length : preview.activeEntryCount) + ' / ' + h(preview.candidateEntryCount == null ? loadedWorldBookEntries().length : preview.candidateEntryCount) + ' 条设定</strong><span>来源：' + h(sourceLabels.length ? sourceLabels.join('、') : '暂无可匹配上下文') + ' · 生成时会注入 prompt</span></div>';
     if (!loadedWorldBookIds().length) return status + '<div class="empty slim">当前没有加载世界书，因此不会激活任何条目。</div>';
     if (!active.length) return status + '<div class="empty slim">已加载世界书中没有常驻条目，也没有关键词命中最近消息 / 故事概要 / 当前角色或房间。</div>';
     return status + '<div class="world-book-active-list">' + active.map(function(entry){
@@ -491,7 +491,7 @@
       '<div class="two-col"><label>触发方式<select name="activationMode"><option value="keyword"' + (entry.activationMode !== 'always' ? ' selected' : '') + '>关键词触发</option><option value="always"' + (entry.activationMode === 'always' ? ' selected' : '') + '>常驻加载</option></select></label><label>状态<select name="enabled"><option value="1"' + (entry.enabled !== false ? ' selected' : '') + '>启用</option><option value="0"' + (entry.enabled === false ? ' selected' : '') + '>停用</option></select></label></div>' +
       '<div class="two-col"><label>关键词<input name="keywords" placeholder="逗号或换行分隔；常驻条目可留空" value="' + attr(worldBookKeywordsText(entry)) + '"></label><label>优先级<input name="priority" type="number" value="' + attr(entry.priority == null ? 100 : entry.priority) + '"></label></div>' +
       '<label>设定内容<textarea name="content" placeholder="稳定背景信息，例如地点设定、组织规则、人物关系、DLC 剧情、道具秘密等。">' + h(entry.content || '') + '</textarea></label>' +
-      '<p class="field-note">常驻条目只要本书被当前聊天/房间加载就会进入激活预览；关键词条目只在已加载世界书内匹配最近消息、故事概要、当前角色/房间等上下文。</p>' +
+      '<p class="field-note">常驻条目只要本书被当前聊天/房间加载就会激活；关键词条目只在已加载世界书内匹配最近消息、故事概要、当前角色/房间等上下文。激活条目会在生成时注入 prompt。</p>' +
       '<div class="button-row"><button class="button primary"' + (!bookId ? ' disabled' : '') + '>' + (editing ? '保存条目' : '新增条目') + '</button>' + (editing ? '<button type="button" class="button" data-cancel-world-book-edit>取消编辑</button>' : '') + '</div></form>';
   }
 
@@ -998,7 +998,7 @@
       body = '<div class="world-book-modal"><p class="modal-note">世界书是当前聊天/房间可即插即用加载的设定包，也可以作为角色 DLC 剧情包；不会写入角色卡。</p>' +
         '<div class="context-summary-meter"><strong>当前已加载 ' + h(loadedWorldBookIds().length) + ' 本世界书 · ' + h(loadedWorldBookEntries().length) + ' 条设定</strong><span>全库共 ' + h(worldBookBooks().length) + ' 本 / ' + h(boot.worldBookTotalCount || 0) + ' 条 · 只在已加载世界书里做常驻/关键词激活</span></div>' +
         '<section class="world-book-section"><div class="context-section-head"><strong>当前加载</strong><span>' + h(currentMode() === "room" ? "当前房间" : "当前聊天") + '</span></div>' + renderLoadedWorldBooks() + '</section>' +
-        '<section class="world-book-section"><div class="context-section-head"><strong>激活预览</strong><span>常驻 + 关键词命中</span></div>' + renderWorldBookActivationPreview() + '</section>' +
+        '<section class="world-book-section"><div class="context-section-head"><strong>激活与注入</strong><span>常驻 + 关键词命中</span></div>' + renderWorldBookActivationPreview() + '</section>' +
         '<section class="world-book-section"><div class="context-section-head"><strong>世界书库</strong><span>选择、加载或编辑设定包</span></div>' + renderWorldBookBookList() + renderWorldBookBookForm(editingBook || {}) + '</section>' +
         '<section class="world-book-section"><div class="context-section-head"><strong>' + h(selectedBook && selectedBook.name || "世界书条目") + '</strong><span>' + h(selectedBook ? "当前选中设定包" : "请先选择世界书") + '</span></div>' + renderWorldBookList(selectedBookId) + renderWorldBookForm(editingEntry || {}, selectedBookId) + '</section>' +
         '</div>';

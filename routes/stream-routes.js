@@ -14,9 +14,28 @@ import {
 } from "../lib/reply-service.js";
 import { applyRegexRules } from "../lib/rules.js";
 import { selectTargetSpeaker } from "../lib/group-chat.js";
+import { resolveWorldBookActivationForPrompt } from "../lib/world-book.js";
 
 function sseEvent(event, data) {
   return `event: ${event}\ndata: ${JSON.stringify(data ?? {})}\n\n`;
+}
+
+async function settingsWithSingleWorldBook(chat, character, settings = {}, ctx = {}, history = null) {
+  const activation = await resolveWorldBookActivationForPrompt({
+    ctx,
+    settings,
+    chat,
+    character,
+    history: Array.isArray(history) ? history : chat?.messages || []
+  }).catch(() => null);
+  if (!activation) return settings;
+  return {
+    ...settings,
+    activeWorldBookEntries: activation.activeWorldBookEntries,
+    worldBookActivationPreview: activation.worldBookActivationPreview,
+    worldBookBooks: activation.books,
+    worldBookPrompt: activation.worldBookPrompt
+  };
 }
 
 function findAssistantTarget(messages = [], messageId = "") {
@@ -46,7 +65,14 @@ async function streamRegenerateSingleReply({ chat, character, settings, ctx, mes
   }
   delete lastMsg.error;
 
-  const apiMessages = buildReplyMessagesUpTo(character, chat, settings, target.index);
+  const promptSettings = await settingsWithSingleWorldBook(
+    chat,
+    character,
+    settings,
+    ctx,
+    (chat.messages || []).slice(0, target.index)
+  );
+  const apiMessages = buildReplyMessagesUpTo(character, chat, promptSettings, target.index);
   const rawReply = await streamModelAPI(apiMessages, settings, { onDelta });
   const reply = applyRegexRules(settings.regexRules, rawReply, "ai");
 

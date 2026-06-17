@@ -8,6 +8,7 @@ import { createRoom, getRoom } from "../lib/rooms.js";
 import {
   buildWorldBookActivationPreview,
   buildWorldBookActivationSources,
+  buildWorldBookPrompt,
   deleteWorldBookBook,
   deleteWorldBookEntry,
   listWorldBookEntries,
@@ -15,6 +16,7 @@ import {
   normalizeWorldBookStore,
   parseWorldBookKeywords,
   toggleWorldBookEntry,
+  resolveWorldBookActivationForPrompt,
   upsertWorldBookBook,
   upsertWorldBookEntry
 } from "../lib/world-book.js";
@@ -92,6 +94,11 @@ assert.deepEqual(directPreview.activeEntries.map((entry) => entry.id), [dlcEntry
 assert.deepEqual(directPreview.inactiveEntries.map((entry) => entry.id), [inactiveDlcEntry.id]);
 assert.deepEqual(directPreview.activeEntries[0].matchedKeywords, ["匿名信"]);
 
+const promptText = buildWorldBookPrompt(directPreview.activeEntries, { books: [dlcBook] });
+assert.ok(promptText.includes("当前激活的世界书设定"), "active world-book entries can be formatted for prompt injection");
+assert.ok(promptText.includes("她来到酒馆的原因"), "formatted prompt includes active entry title");
+assert.ok(promptText.includes("匿名信"), "formatted prompt includes active entry content/keyword");
+
 const toggled = await toggleWorldBookEntry(keywordEntry.id, ctx);
 assert.equal(toggled.enabled, false);
 
@@ -125,6 +132,16 @@ assert.equal(bootSingle.activeWorldBookEntries.some((entry) => entry.id === dlcE
 assert.equal(bootSingle.worldBookActivationPreview.inactiveEntryCount, 1);
 assert.equal(bootSingle.worldBookEntries.length >= 4, true, "boot still exposes full world-book library for management");
 
+const resolvedPrompt = await resolveWorldBookActivationForPrompt({
+  ctx,
+  settings: { recentMessageLimit: 5 },
+  chat: await getChat(chat.id, ctx),
+  character
+});
+assert.equal(resolvedPrompt.activeWorldBookEntries.some((entry) => entry.id === dlcEntry.id), true, "prompt resolver activates loaded DLC entries for single chat");
+assert.ok(resolvedPrompt.worldBookPrompt.includes("当前激活的世界书设定"), "prompt resolver returns injectable world-book prompt");
+assert.ok(resolvedPrompt.worldBookPrompt.includes("她来到酒馆的原因"), "prompt resolver includes matched DLC content");
+
 await writeState({ ...setSessionUpdate({ type: "room", id: room.id }, { roomId: room.id }) }, ctx);
 actionResult = await handleAction({
   action: "toggle-loaded-world-book",
@@ -155,4 +172,4 @@ assert.equal(Array.isArray(savedFile.entries), true);
 await writeJson(paths(ctx).worldBook, savedFile);
 assert.equal((await listWorldBooks(ctx)).length, 1);
 
-console.log("world-book books/entries/session-loaded activation preview tests ok");
+console.log("world-book books/entries/session-loaded prompt injection tests ok");
