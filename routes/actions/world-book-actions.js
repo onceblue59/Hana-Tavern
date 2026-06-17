@@ -1,7 +1,9 @@
-const { ensureStore, readState } = await import("../../lib/store.js");
+const { ensureStore, readSettings, readState } = await import("../../lib/store.js");
 const { getChat, writeChat } = await import("../../lib/chats.js");
-const { getRoom, writeRoom } = await import("../../lib/rooms.js");
+const { getCharacter } = await import("../../lib/characters.js");
+const { getRoom, getRoomMembers, writeRoom } = await import("../../lib/rooms.js");
 const {
+  buildWorldBookActivationPreview,
   deleteWorldBookBook,
   deleteWorldBookEntry,
   listWorldBookEntries,
@@ -74,15 +76,31 @@ async function writeLoadedWorldBookIds(target = {}, ids = [], ctx = {}) {
 }
 
 async function actionPayload(ctx = {}) {
-  const [books, entries, target] = await Promise.all([
+  const [books, entries, target, settings] = await Promise.all([
     listWorldBooks(ctx),
     listWorldBookEntries(ctx),
-    currentWorldBookTarget(ctx)
+    currentWorldBookTarget(ctx),
+    readSettings(ctx)
   ]);
   const bookIdSet = new Set(books.map((book) => book.id));
   const loadedWorldBookIds = normalizeLoadedWorldBookIds(target.loadedWorldBookIds).filter((id) => bookIdSet.has(id));
   const loadedSet = new Set(loadedWorldBookIds);
   const loadedWorldBookEntries = entries.filter((entry) => loadedSet.has(entry.bookId));
+  const character = target.type === "single" && target.characterId ? await getCharacter(target.characterId, ctx) : null;
+  const roomMembers = target.type === "room" && target.room ? await getRoomMembers(target.room, ctx) : [];
+  const worldBookActivationPreview = buildWorldBookActivationPreview({
+    books,
+    entries,
+    loadedWorldBookIds,
+    context: {
+      sessionType: target.type,
+      settings,
+      chat: target.chat,
+      room: target.room,
+      character,
+      roomMembers
+    }
+  });
   return {
     worldBookBooks: books,
     books,
@@ -92,6 +110,8 @@ async function actionPayload(ctx = {}) {
     loadedWorldBookIds,
     loadedWorldBookEntries,
     loadedWorldBookEntryCount: loadedWorldBookEntries.length,
+    activeWorldBookEntries: worldBookActivationPreview.activeEntries,
+    worldBookActivationPreview,
     worldBookContext: {
       type: target.type,
       chatId: target.chatId || "",

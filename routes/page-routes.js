@@ -9,7 +9,7 @@ import { ensureStore, readSettings, readState } from "../lib/store.js";
 import { getCharacter, listCharacters } from "../lib/characters.js";
 import { getChat, listChatsForCharacter } from "../lib/chats.js";
 import { getRoom, getRoomMembers, listRoomSummaries } from "../lib/rooms.js";
-import { listWorldBookEntries, listWorldBooks, normalizeLoadedWorldBookIds } from "../lib/world-book.js";
+import { buildWorldBookActivationPreview, listWorldBookEntries, listWorldBooks, normalizeLoadedWorldBookIds } from "../lib/world-book.js";
 import { enrichMessages, escapeHtml } from "../lib/message-renderer.js";
 import { scriptJson } from "./page-data.js";
 import { streamReplyResponse } from "./stream-routes.js";
@@ -127,6 +127,19 @@ export async function buildV2BootData(ctx = {}) {
   const safeLoadedWorldBookIds = loadedWorldBookIds.filter((id) => availableBookIds.has(id));
   const loadedWorldBookIdSet = new Set(safeLoadedWorldBookIds);
   const loadedWorldBookEntries = worldBookEntries.filter((entry) => loadedWorldBookIdSet.has(entry.bookId));
+  const worldBookActivationPreview = buildWorldBookActivationPreview({
+    books: worldBookBooks,
+    entries: worldBookEntries,
+    loadedWorldBookIds: safeLoadedWorldBookIds,
+    context: {
+      sessionType: session?.type || "single",
+      settings,
+      chat: activeChat,
+      room: activeRoom,
+      character: activeCharacter,
+      roomMembers
+    }
+  });
 
   return {
     app: {
@@ -155,6 +168,8 @@ export async function buildV2BootData(ctx = {}) {
     loadedWorldBookIds: safeLoadedWorldBookIds,
     loadedWorldBookEntries,
     loadedWorldBookEntryCount: loadedWorldBookEntries.length,
+    activeWorldBookEntries: worldBookActivationPreview.activeEntries,
+    worldBookActivationPreview,
     worldBookContext
   };
 }

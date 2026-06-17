@@ -548,3 +548,8 @@ button.history-row:hover { border-color: rgba(var(--accent-rgb),.34); background
 .world-book-book-main span { color: var(--muted); font-size: 11px; }
 .world-book-book-main small { color: var(--muted); font-size: 12px; line-height: 1.35; }
 .world-book-book-form { padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.world-book-card.active-preview { border-color: rgba(var(--accent-rgb),.5); background: rgba(var(--accent-rgb),.065); }
+.world-book-active-list { display: grid; gap: 7px; max-height: 18vh; overflow: auto; padding-right: 2px; }
+.world-book-active-card { display: grid; gap: 6px; padding: 9px; border: 1px solid rgba(var(--accent-rgb),.28); border-radius: 12px; background: rgba(var(--accent-rgb),.055); }
+.world-book-active-card p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.world-book-activation-meter { margin-bottom: 8px; }

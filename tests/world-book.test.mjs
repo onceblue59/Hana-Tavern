@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { createTestCtx } from "./helpers.mjs";
 import { ensureStore, paths, readJson, setSessionUpdate, writeJson, writeState } from "../lib/store.js";
 import { createCharacter, getCharacter } from "../lib/characters.js";
-import { createChat, getChat } from "../lib/chats.js";
+import { appendMessage, createChat, getChat } from "../lib/chats.js";
 import { createRoom, getRoom } from "../lib/rooms.js";
 import {
+  buildWorldBookActivationPreview,
+  buildWorldBookActivationSources,
   deleteWorldBookBook,
   deleteWorldBookEntry,
   listWorldBookEntries,
@@ -66,14 +68,34 @@ const dlcEntry = await upsertWorldBookEntry({
   keywords: "匿名信",
   activationMode: "keyword"
 }, ctx);
+const inactiveDlcEntry = await upsertWorldBookEntry({
+  bookId: dlcBook.id,
+  title: "未触发秘密",
+  content: "只有提到银色钥匙时才会出现。",
+  keywords: "银色钥匙",
+  activationMode: "keyword"
+}, ctx);
 
 assert.equal((await listWorldBooks(ctx)).length, 2);
 assert.deepEqual((await listWorldBookEntries(ctx, { bookId: tavernBook.id })).map((entry) => entry.id).sort(), [alwaysEntry.id, keywordEntry.id].sort());
-assert.deepEqual((await listWorldBookEntries(ctx, { loadedWorldBookIds: [dlcBook.id] })).map((entry) => entry.id), [dlcEntry.id]);
+assert.deepEqual((await listWorldBookEntries(ctx, { loadedWorldBookIds: [dlcBook.id] })).map((entry) => entry.id).sort(), [dlcEntry.id, inactiveDlcEntry.id].sort());
+
+const directSources = buildWorldBookActivationSources({ chat: { messages: [{ role: "user", content: "我拿出了匿名信。" }] } });
+assert.equal(directSources.some((source) => source.label === "最近消息"), true);
+const directPreview = buildWorldBookActivationPreview({
+  books: [dlcBook],
+  entries: [dlcEntry, inactiveDlcEntry],
+  loadedWorldBookIds: [dlcBook.id],
+  options: { sources: directSources }
+});
+assert.deepEqual(directPreview.activeEntries.map((entry) => entry.id), [dlcEntry.id]);
+assert.deepEqual(directPreview.inactiveEntries.map((entry) => entry.id), [inactiveDlcEntry.id]);
+assert.deepEqual(directPreview.activeEntries[0].matchedKeywords, ["匿名信"]);
 
 const toggled = await toggleWorldBookEntry(keywordEntry.id, ctx);
 assert.equal(toggled.enabled, false);
 
+await appendMessage(chat, "user", "我在吧台旁拆开了那封匿名信。", ctx);
 await writeState({ ...setSessionUpdate({ type: "single", id: character.id }, { chatId: chat.id }) }, ctx);
 let bootSingle = await buildV2BootData(ctx);
 assert.deepEqual(bootSingle.loadedWorldBookIds, []);
@@ -87,6 +109,9 @@ let actionResult = await handleAction({
 assert.equal(actionResult.type, "ajax-ok");
 assert.deepEqual(actionResult.data.loadedWorldBookIds, [dlcBook.id]);
 assert.equal(actionResult.data.loadedWorldBookEntries.some((entry) => entry.id === dlcEntry.id), true);
+assert.equal(actionResult.data.activeWorldBookEntries.some((entry) => entry.id === dlcEntry.id), true, "keyword entry activates from recent chat messages");
+assert.equal(actionResult.data.activeWorldBookEntries.some((entry) => entry.id === inactiveDlcEntry.id), false, "unmatched keyword entry stays inactive");
+assert.equal(actionResult.data.worldBookActivationPreview.activeEntryCount, 1);
 
 const updatedChat = await getChat(chat.id, ctx);
 assert.deepEqual(updatedChat.loadedWorldBookIds, [dlcBook.id], "single chat stores loaded world books");
@@ -96,7 +121,9 @@ assert.equal("worldBookIds" in freshCharacter, false, "character card must not r
 bootSingle = await buildV2BootData(ctx);
 assert.deepEqual(bootSingle.loadedWorldBookIds, [dlcBook.id]);
 assert.equal(bootSingle.loadedWorldBookEntries.some((entry) => entry.title === "她来到酒馆的原因"), true);
-assert.equal(bootSingle.worldBookEntries.length >= 3, true, "boot still exposes full world-book library for management");
+assert.equal(bootSingle.activeWorldBookEntries.some((entry) => entry.id === dlcEntry.id && entry.matchedKeywords.includes("匿名信")), true);
+assert.equal(bootSingle.worldBookActivationPreview.inactiveEntryCount, 1);
+assert.equal(bootSingle.worldBookEntries.length >= 4, true, "boot still exposes full world-book library for management");
 
 await writeState({ ...setSessionUpdate({ type: "room", id: room.id }, { roomId: room.id }) }, ctx);
 actionResult = await handleAction({
@@ -107,6 +134,8 @@ actionResult = await handleAction({
 assert.equal(actionResult.type, "ajax-ok");
 assert.deepEqual(actionResult.data.loadedWorldBookIds, [tavernBook.id]);
 assert.equal(actionResult.data.loadedWorldBookEntries.some((entry) => entry.title === "酒馆基础"), true);
+assert.equal(actionResult.data.activeWorldBookEntries.some((entry) => entry.id === alwaysEntry.id && entry.activationReason === "常驻加载"), true, "always entries activate once their book is loaded");
+assert.equal(actionResult.data.activeWorldBookEntries.some((entry) => entry.id === keywordEntry.id), false, "disabled keyword entry is not activated");
 
 const updatedRoom = await getRoom(room.id, ctx);
 assert.deepEqual(updatedRoom.loadedWorldBookIds, [tavernBook.id], "room stores loaded world books");
@@ -116,6 +145,7 @@ assert.equal((await listWorldBookEntries(ctx)).some((entry) => entry.id === keyw
 await deleteWorldBookBook(dlcBook.id, ctx);
 assert.equal((await listWorldBooks(ctx)).some((book) => book.id === dlcBook.id), false);
 assert.equal((await listWorldBookEntries(ctx)).some((entry) => entry.id === dlcEntry.id), false, "deleting a book removes its entries");
+assert.equal((await listWorldBookEntries(ctx)).some((entry) => entry.id === inactiveDlcEntry.id), false, "deleting a book removes all DLC entries");
 
 const savedFile = await readJson(paths(ctx).worldBook, {});
 assert.equal(Array.isArray(savedFile.books), true);
@@ -125,4 +155,4 @@ assert.equal(Array.isArray(savedFile.entries), true);
 await writeJson(paths(ctx).worldBook, savedFile);
 assert.equal((await listWorldBooks(ctx)).length, 1);
 
-console.log("world-book books/entries/session-loaded DLC tests ok");
+console.log("world-book books/entries/session-loaded activation preview tests ok");
