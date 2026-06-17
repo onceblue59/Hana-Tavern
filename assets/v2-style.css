@@ -600,3 +600,62 @@ button.history-row:hover { border-color: rgba(var(--accent-rgb),.34); background
 .user-summary-head span { display: inline-flex; align-items: center; gap: 6px; }
 .character-export-modal { display: grid; gap: 12px; }
 .character-export-modal textarea { min-height: 320px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; white-space: pre; }
+
+/* P3 world-book compact library redesign */
+.header-world-book-wrap { position: relative; max-width: 260px; }
+.header-world-book-btn { max-width: 240px; min-height: 30px; padding: 5px 10px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb), .22); background: rgba(255,255,255,.035); color: var(--muted); font-size: 12px; font-weight: 720; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.header-world-book-btn.has-loaded { color: var(--accent-strong); background: rgba(var(--accent-rgb), .10); border-color: rgba(var(--accent-rgb), .38); }
+.header-world-book-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 40; width: min(320px, 70vw); display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: rgba(14, 13, 24, .96); box-shadow: 0 18px 40px rgba(0,0,0,.34); backdrop-filter: blur(18px); text-align: left; }
+.header-world-book-section { display: grid; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
+.header-world-book-section strong { color: var(--text); font-size: 12px; }
+.header-world-book-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; min-height: 28px; color: var(--muted); font-size: 12px; }
+.header-world-book-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.header-world-book-row.loaded span { color: var(--accent-strong); }
+.header-world-book-row button, .header-world-book-library { min-height: 24px; padding: 3px 8px; border-radius: 8px; font-size: 11px; }
+.header-world-book-empty { color: var(--subtle); font-size: 12px; padding: 4px 0; }
+.header-world-book-library { width: 100%; }
+
+.modal-card-world-book { width: min(760px, calc(100vw - 32px)); }
+.world-book-modal.compact { gap: 10px; }
+.world-book-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; }
+.world-book-toolbar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.button-row.compact { gap: 6px; }
+.button-row.compact .button { width: auto; min-height: 30px; padding: 5px 10px; font-size: 12px; }
+.world-book-library-list { display: grid; gap: 7px; max-height: 42vh; overflow: auto; padding-right: 2px; }
+.world-book-library-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.022); }
+.world-book-library-row.active { border-color: rgba(var(--accent-rgb), .42); background: rgba(var(--accent-rgb), .055); }
+.world-book-library-row.disabled { opacity: .62; }
+.world-book-library-main { min-width: 0; width: 100%; min-height: auto; display: grid; gap: 3px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
+.world-book-library-main strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.world-book-library-main small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.world-book-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.world-book-badge { display: inline-flex; align-items: center; min-height: 18px; padding: 1px 6px; border: 1px solid rgba(255,255,255,.08); border-radius: 999px; background: rgba(255,255,255,.035); color: var(--muted); font-size: 10.5px; line-height: 1; }
+.world-book-badge.loaded, .world-book-badge.on { color: var(--accent-strong); border-color: rgba(var(--accent-rgb), .26); background: rgba(var(--accent-rgb), .08); }
+.world-book-badge.off { color: #ffb5b5; border-color: rgba(224,117,117,.34); background: rgba(224,58,74,.08); }
+.world-book-badge.muted { color: var(--subtle); }
+.world-book-library-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 5px; max-width: 210px; }
+.world-book-library-actions .small-btn { min-height: 25px; padding: 3px 7px; font-size: 11px; }
+.world-book-book-desc { margin: -2px 0 2px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.world-book-entry-table { display: grid; gap: 5px; max-height: 36vh; overflow: auto; padding-right: 2px; }
+.world-book-entry-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: 10px; background: rgba(255,255,255,.018); }
+.world-book-entry-row.active-preview { border-color: rgba(var(--accent-rgb),.42); background: rgba(var(--accent-rgb),.055); }
+.world-book-entry-row.disabled { opacity: .58; }
+.world-book-entry-main { min-width: 0; width: 100%; min-height: auto; display: grid; grid-template-columns: 16px minmax(90px, 1.2fr) 54px 48px minmax(120px, 1fr); align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
+.world-book-entry-dot { color: var(--accent-strong); font-size: 11px; }
+.world-book-entry-main strong, .world-book-entry-main small, .world-book-entry-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.world-book-entry-main strong { font-size: 13px; }
+.world-book-entry-main span { color: var(--muted); font-size: 11px; }
+.world-book-entry-main small { color: var(--subtle); font-size: 11px; }
+.world-book-entry-actions { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+.world-book-entry-actions .small-btn { min-height: 24px; padding: 3px 7px; font-size: 11px; }
+.world-book-inline-load { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.world-book-inline-load select { min-height: 32px; }
+.world-book-io-tools.compact { gap: 6px; }
+
+@media (max-width: 980px) {
+  .header-world-book-btn { max-width: 170px; }
+  .world-book-library-row, .world-book-entry-row { grid-template-columns: 1fr; }
+  .world-book-library-actions, .world-book-entry-actions { justify-content: flex-start; max-width: none; }
+  .world-book-entry-main { grid-template-columns: 16px minmax(80px,1fr) 48px 42px; }
+  .world-book-entry-main small { grid-column: 2 / -1; }
+}

@@ -1,7 +1,7 @@
 const { ensureStore, readSettings, readState } = await import("../../lib/store.js");
-const { getChat, writeChat } = await import("../../lib/chats.js");
+const { getChat, listChats, writeChat } = await import("../../lib/chats.js");
 const { getCharacter } = await import("../../lib/characters.js");
-const { getRoom, getRoomMembers, writeRoom } = await import("../../lib/rooms.js");
+const { getRoom, getRoomMembers, listRooms, writeRoom } = await import("../../lib/rooms.js");
 const {
   buildWorldBookActivationPreview,
   buildWorldBookAssistMessages,
@@ -32,6 +32,30 @@ export const actions = new Set([
   "toggle-world-book-entry",
   "delete-world-book-entry"
 ]);
+
+
+function buildWorldBookUsageStats(books = [], chats = [], rooms = []) {
+  const stats = {};
+  for (const book of books || []) {
+    if (!book?.id) continue;
+    stats[book.id] = { single: 0, room: 0, total: 0 };
+  }
+  const bump = (bookId, key) => {
+    const id = String(bookId || "");
+    if (!id || !stats[id]) return;
+    stats[id][key] += 1;
+    stats[id].total += 1;
+  };
+  for (const chat of chats || []) {
+    if (!chat || chat.mode === "group") continue;
+    for (const id of normalizeLoadedWorldBookIds(chat.loadedWorldBookIds || [])) bump(id, "single");
+  }
+  for (const room of rooms || []) {
+    if (!room) continue;
+    for (const id of normalizeLoadedWorldBookIds(room.loadedWorldBookIds || [])) bump(id, "room");
+  }
+  return stats;
+}
 
 function enabledFromBody(body) {
   const raw = field(body, "enabled");
@@ -168,16 +192,19 @@ async function writeLoadedWorldBookIds(target = {}, ids = [], ctx = {}) {
 }
 
 async function actionPayload(ctx = {}) {
-  const [books, entries, target, settings] = await Promise.all([
+  const [books, entries, target, settings, allChatsForWorldBookUsage, allRoomsForWorldBookUsage] = await Promise.all([
     listWorldBooks(ctx),
     listWorldBookEntries(ctx),
     currentWorldBookTarget(ctx),
-    readSettings(ctx)
+    readSettings(ctx),
+    listChats(ctx),
+    listRooms(ctx)
   ]);
   const bookIdSet = new Set(books.map((book) => book.id));
   const loadedWorldBookIds = normalizeLoadedWorldBookIds(target.loadedWorldBookIds).filter((id) => bookIdSet.has(id));
   const loadedSet = new Set(loadedWorldBookIds);
   const loadedWorldBookEntries = entries.filter((entry) => loadedSet.has(entry.bookId));
+  const worldBookUsageStats = buildWorldBookUsageStats(books, allChatsForWorldBookUsage, allRoomsForWorldBookUsage);
   const character = target.type === "single" && target.characterId ? await getCharacter(target.characterId, ctx) : null;
   const roomMembers = target.type === "room" && target.room ? await getRoomMembers(target.room, ctx) : [];
   const worldBookActivationPreview = buildWorldBookActivationPreview({
@@ -202,6 +229,7 @@ async function actionPayload(ctx = {}) {
     loadedWorldBookIds,
     loadedWorldBookEntries,
     loadedWorldBookEntryCount: loadedWorldBookEntries.length,
+    worldBookUsageStats,
     activeWorldBookEntries: worldBookActivationPreview.activeEntries,
     worldBookActivationPreview,
     worldBookContext: {
