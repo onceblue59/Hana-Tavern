@@ -189,6 +189,45 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
   console.log("  summarize-context single chat uses old messages only: ok");
 }
 
+
+// ── summarize-context: empty model response returns ajax-ok and keeps existing summary ──
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "空概要单聊", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  await writeSettings({ recentMessageLimit: 4, baseUrl: "https://api.test/v1/", model: "summary-model" }, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "已有概要：不要被清空。" },
+    messages: [
+      { id: "e1", role: "user", content: "旧消息一" },
+      { id: "e2", role: "assistant", content: "旧回复一" },
+      { id: "e3", role: "user", content: "最近一" },
+      { id: "e4", role: "assistant", content: "最近二" },
+      { id: "e5", role: "user", content: "最近三" },
+      { id: "e6", role: "assistant", content: "最近四" }
+    ]
+  }, ctx);
+  await writeState({ activeCharacterId: character.id, activeChatId: chat.id, activeMode: "single", currentSession: { type: "single", id: character.id } }, ctx);
+
+  await withMockFetch(async () => {
+    return new Response(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "summarize-context", chatId: chat.id, ajax: "1" }, ctx);
+    assert.equal(result?.type, "ajax-ok");
+    assert.equal(result.data.storySummary, "已有概要：不要被清空。");
+    assert.equal(result.data.skipped, true);
+    assert.ok(result.data.summaryError.includes("模型返回为空"));
+    assert.ok(result.data.reason.includes("已保留原概要"));
+  });
+
+  const savedChat = await getChat(chat.id, ctx);
+  assert.equal(savedChat.contextMemory.storySummary, "已有概要：不要被清空。", "summarize-context failure must not auto-save");
+  console.log("  summarize-context empty single summary keeps existing text: ok");
+}
+
 // ── summarize-context: room summary uses currentSession room and room.contextMemory ──
 
 {
@@ -230,6 +269,46 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
   assert.equal(savedRoom.contextMemory.storySummary, "旧房间概要：众人在酒馆集合。", "summarize-context should not auto-save room summary");
 
   console.log("  summarize-context room uses currentSession and room memory: ok");
+}
+
+
+// ── summarize-context: empty room model response returns ajax-ok and keeps existing summary ──
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const charA = await createCharacter({ name: "空房A", prompt: "测试" }, ctx);
+  const charB = await createCharacter({ name: "空房B", prompt: "测试" }, ctx);
+  await writeSettings({ recentMessageLimit: 4, baseUrl: "https://api.test/v1/", model: "summary-model" }, ctx);
+  const created = await handleAction({ action: "create-room", memberIds: JSON.stringify([charA.id, charB.id]), title: "空概要房间", ajax: "1" }, ctx);
+  const room = created.data.room;
+  await writeRoom({
+    ...room,
+    contextMemory: { storySummary: "旧房间概要：不要被清空。" },
+    messages: [
+      { id: "er1", role: "user", speakerId: "__user", speakerName: "你", content: "房间旧消息一" },
+      { id: "er2", role: "assistant", speakerId: charA.id, speakerName: "空房A", content: "房间旧回复一" },
+      { id: "er3", role: "assistant", speakerId: charB.id, speakerName: "空房B", content: "最近一" },
+      { id: "er4", role: "user", speakerId: "__user", speakerName: "你", content: "最近二" },
+      { id: "er5", role: "assistant", speakerId: charA.id, speakerName: "空房A", content: "最近三" },
+      { id: "er6", role: "assistant", speakerId: charB.id, speakerName: "空房B", content: "最近四" }
+    ]
+  }, ctx);
+  await writeState({ activeMode: "group", activeRoomId: room.id, currentSession: { type: "room", id: room.id } }, ctx);
+
+  await withMockFetch(async () => {
+    return new Response(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "summarize-context", roomId: room.id, ajax: "1" }, ctx);
+    assert.equal(result?.type, "ajax-ok");
+    assert.equal(result.data.storySummary, "旧房间概要：不要被清空。");
+    assert.equal(result.data.skipped, true);
+    assert.ok(result.data.summaryError.includes("模型返回为空"));
+  });
+
+  const savedRoom = await getRoom(room.id, ctx);
+  assert.equal(savedRoom.contextMemory.storySummary, "旧房间概要：不要被清空。", "room summarize-context failure must not auto-save");
+  console.log("  summarize-context empty room summary keeps existing text: ok");
 }
 
 // ── save-user-profile ──

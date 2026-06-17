@@ -3,7 +3,7 @@ const { field, hasField } = await import("./utils.js");
 const { getChat, writeChat, listChatsForCharacter } = await import("../../lib/chats.js");
 const { getRoom, writeRoom, getRoomMembers } = await import("../../lib/rooms.js");
 const { buildContextMemoryPatch, normalizeContextMemory, recentMessageLimit } = await import("../../lib/context-memory.js");
-const { summarizeCandidateMessages, summarizeMessages, advanceChatAct, advanceRoomAct } = await import("../../lib/context-summary.js");
+const { summarizeCandidateMessages, summarizeMessagesSafely, advanceChatAct, advanceRoomAct } = await import("../../lib/context-summary.js");
 
 export const actions = new Set([
   "save-settings",
@@ -197,14 +197,25 @@ export async function handleSettingsAction(action, body, ctx = {}) {
       }
       const members = await getRoomMembers(room, ctx);
       const nameMap = Object.fromEntries((members || []).map((member) => [member.id, member.name]));
-      const storySummary = await summarizeMessages({
+      const summary = await summarizeMessagesSafely({
         existingSummary: contextMemory.storySummary,
         oldMessages,
         nameMap,
         settings,
         scopeLabel: `房间“${room.name || room.title || "群聊房间"}”`
-      });
-      return { type: "ajax-ok", data: { storySummary } };
+      }, contextMemory.storySummary);
+      if (!summary.summarized) {
+        return {
+          type: "ajax-ok",
+          data: {
+            storySummary: contextMemory.storySummary || "",
+            skipped: true,
+            reason: `概要生成失败：${summary.summaryError || "模型未返回有效概要"}。已保留原概要。`,
+            summaryError: summary.summaryError || ""
+          }
+        };
+      }
+      return { type: "ajax-ok", data: { storySummary: summary.storySummary } };
     }
 
     if (session.type === "single") {
@@ -221,14 +232,25 @@ export async function handleSettingsAction(action, body, ctx = {}) {
           }
         };
       }
-      const storySummary = await summarizeMessages({
+      const summary = await summarizeMessagesSafely({
         existingSummary: contextMemory.storySummary,
         oldMessages,
         nameMap: {},
         settings,
         scopeLabel: `单聊“${chat.title || chat.characterName || "当前聊天"}”`
-      });
-      return { type: "ajax-ok", data: { storySummary } };
+      }, contextMemory.storySummary);
+      if (!summary.summarized) {
+        return {
+          type: "ajax-ok",
+          data: {
+            storySummary: contextMemory.storySummary || "",
+            skipped: true,
+            reason: `概要生成失败：${summary.summaryError || "模型未返回有效概要"}。已保留原概要。`,
+            summaryError: summary.summaryError || ""
+          }
+        };
+      }
+      return { type: "ajax-ok", data: { storySummary: summary.storySummary } };
     }
 
     throw new Error("未知会话类型，无法生成上下文概要。");

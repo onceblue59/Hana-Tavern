@@ -130,6 +130,77 @@ function makeMessages(count, prefix = "消息") {
   console.log("  maybeAutoSummarizeRoom writes room summary: ok");
 }
 
+
+// ── maybeAutoSummarizeChat: empty model response skips without throwing or advancing boundary ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "空概要角色", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4,
+    autoSummaryMessageThreshold: 20
+  }, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "旧概要：不要丢。" },
+    messages: makeMessages(20, "空概要单聊")
+  }, ctx);
+  const current = await getChat(chat.id, ctx);
+
+  await withMockFetch(async () => {
+    return new Response(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }), { status: 200 });
+  }, async () => {
+    const result = await maybeAutoSummarizeChat(current, settings, ctx);
+    assert.equal(result.skipped, true);
+    assert.equal(result.reason, "summary-error");
+    assert.ok(result.summaryError.includes("模型返回为空"));
+  });
+
+  const saved = await getChat(chat.id, ctx);
+  assert.equal(saved.contextMemory.storySummary, "旧概要：不要丢。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, undefined, "failed auto summary must not advance boundary");
+  console.log("  maybeAutoSummarizeChat empty response skips quietly: ok");
+}
+
+// ── maybeAutoSummarizeRoom: empty model response skips without throwing or advancing boundary ──
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const charA = await createCharacter({ name: "空房间A", prompt: "测试" }, ctx);
+  const charB = await createCharacter({ name: "空房间B", prompt: "测试" }, ctx);
+  const room = await createRoom({ title: "空概要房间", memberIds: [charA.id, charB.id] }, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    recentMessageLimit: 4,
+    autoSummaryMessageThreshold: 20
+  }, ctx);
+  await writeRoom({
+    ...room,
+    contextMemory: { storySummary: "旧房间概要：不要丢。" },
+    messages: makeMessages(20, "空概要房间")
+  }, ctx);
+  const current = await getRoom(room.id, ctx);
+  const members = await getRoomMembers(current, ctx);
+
+  await withMockFetch(async () => {
+    return new Response(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }), { status: 200 });
+  }, async () => {
+    const result = await maybeAutoSummarizeRoom(current, members, settings, ctx);
+    assert.equal(result.skipped, true);
+    assert.equal(result.reason, "summary-error");
+    assert.ok(result.summaryError.includes("模型返回为空"));
+  });
+
+  const saved = await getRoom(room.id, ctx);
+  assert.equal(saved.contextMemory.storySummary, "旧房间概要：不要丢。");
+  assert.equal(saved.contextMemory.summarizedMessageCount, undefined, "failed room auto summary must not advance boundary");
+  console.log("  maybeAutoSummarizeRoom empty response skips quietly: ok");
+}
+
 // ── writeSettings: 0 disables automatic summary ──
 {
   const ctx = await createTestCtx();
