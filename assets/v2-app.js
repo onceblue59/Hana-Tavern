@@ -1434,7 +1434,6 @@
       var view = modal.view || (modal.editId || modal.newEntry || modal.editBookId ? "book" : "library");
       var loadedNames = loadedWorldBookIds().map(worldBookById).filter(Boolean).map(function(book){ return book.name || "未命名世界书"; }).join("、") || "未加载";
       title = "📖 世界书库";
-      cls = "modal-card-world-book";
       if (view === "assist") {
         body = '<div class="world-book-modal compact"><div class="world-book-toolbar"><button type="button" class="small-btn" data-world-book-back-library>← 返回书库</button><span>AI 拆分会先生成草稿，确认后才保存。</span></div>' +
           '<section class="world-book-section"><div class="context-section-head"><strong>AI 辅助拆分</strong><span>保存到书库，可选自动加载</span></div>' + renderWorldBookAssistForm(selectedBookId) + renderWorldBookAssistDraft(modal.worldBookDraft) + '</section></div>';
