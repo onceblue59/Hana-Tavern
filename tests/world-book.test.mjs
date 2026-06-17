@@ -8,12 +8,15 @@ import { createRoom, getRoom } from "../lib/rooms.js";
 import {
   buildWorldBookActivationPreview,
   buildWorldBookActivationSources,
+  buildWorldBookAssistMessages,
   buildWorldBookPrompt,
   deleteWorldBookBook,
   deleteWorldBookEntry,
   listWorldBookEntries,
   listWorldBooks,
+  normalizeWorldBookAssistDraft,
   normalizeWorldBookStore,
+  parseWorldBookAssistDraftText,
   parseWorldBookKeywords,
   toggleWorldBookEntry,
   resolveWorldBookActivationForPrompt,
@@ -142,6 +145,53 @@ assert.equal(resolvedPrompt.activeWorldBookEntries.some((entry) => entry.id === 
 assert.ok(resolvedPrompt.worldBookPrompt.includes("当前激活的世界书设定"), "prompt resolver returns injectable world-book prompt");
 assert.ok(resolvedPrompt.worldBookPrompt.includes("她来到酒馆的原因"), "prompt resolver includes matched DLC content");
 
+
+const assistMessages = buildWorldBookAssistMessages({
+  sourceText: "雨夜委托发生在黑猫酒馆。银色钥匙由老板娘保管，只有提到钥匙时才触发。",
+  bookName: "雨夜事件世界书"
+});
+assert.equal(assistMessages.length, 2, "assistant draft prompt uses system/user messages");
+assert.ok(assistMessages[0].content.includes("只输出严格 JSON"), "assistant draft prompt demands strict JSON");
+
+const parsedDraft = parseWorldBookAssistDraftText('```json\n{"book":{"name":"雨夜事件世界书","description":"雨夜委托 DLC"},"entries":[{"title":"雨夜总纲","content":"雨夜委托发生在黑猫酒馆。","activationMode":"always","priority":30},{"title":"银色钥匙","content":"银色钥匙由老板娘保管。","keywords":["银色钥匙","钥匙"],"activationMode":"keyword"}]}\n```');
+assert.equal(parsedDraft.entries.length, 2, "assistant draft parser accepts fenced JSON");
+assert.equal(normalizeWorldBookAssistDraft(parsedDraft).entries[1].keywords.includes("钥匙"), true);
+
+const bookCountBeforeAssist = (await listWorldBooks(ctx)).length;
+ctx.sampleText = async () => JSON.stringify({
+  book: { name: "雨夜事件世界书", description: "黑猫酒馆雨夜委托 DLC" },
+  entries: [
+    { title: "雨夜委托总纲", content: "雨夜委托发生在黑猫酒馆，所有人都听见窗外的雨声。", activationMode: "always", priority: 30 },
+    { title: "银色钥匙", content: "银色钥匙由老板娘保管，能打开地下室侧门。", keywords: ["银色钥匙", "钥匙", "侧门"], activationMode: "keyword", priority: 80 }
+  ]
+});
+const assistDraftResult = await handleAction({
+  action: "draft-world-book-from-text",
+  ajax: "1",
+  bookName: "雨夜事件世界书",
+  sourceText: "雨夜委托发生在黑猫酒馆。银色钥匙由老板娘保管，能打开地下室侧门。"
+}, ctx);
+assert.equal(assistDraftResult.type, "ajax-ok");
+assert.equal(assistDraftResult.data.worldBookDraft.book.name, "雨夜事件世界书");
+assert.equal(assistDraftResult.data.worldBookDraft.entries.length, 2);
+assert.equal((await listWorldBooks(ctx)).length, bookCountBeforeAssist, "AI 拆分预览不应直接写入世界书库");
+
+const assistSaveResult = await handleAction({
+  action: "save-world-book-draft",
+  ajax: "1",
+  draftJson: JSON.stringify(assistDraftResult.data.worldBookDraft),
+  loadAfterSave: "1"
+}, ctx);
+assert.equal(assistSaveResult.type, "ajax-ok");
+const assistedBookId = assistSaveResult.data.worldBookDraftSaved.book.id;
+assert.ok(assistedBookId, "saving assistant draft creates a book");
+assert.equal(assistSaveResult.data.worldBookDraftSaved.savedEntries.length, 2, "saving assistant draft creates entries");
+const chatAfterAssistSave = await getChat(chat.id, ctx);
+assert.equal(chatAfterAssistSave.loadedWorldBookIds.includes(assistedBookId), true, "assistant-created world book can be loaded into current chat");
+assert.equal("worldBookIds" in await getCharacter(character.id, ctx), false, "assistant-created DLC must still not mutate character card");
+
+delete ctx.sampleText;
+
 await writeState({ ...setSessionUpdate({ type: "room", id: room.id }, { roomId: room.id }) }, ctx);
 actionResult = await handleAction({
   action: "toggle-loaded-world-book",
@@ -160,7 +210,9 @@ assert.deepEqual(updatedRoom.loadedWorldBookIds, [tavernBook.id], "room stores l
 await deleteWorldBookEntry(keywordEntry.id, ctx);
 assert.equal((await listWorldBookEntries(ctx)).some((entry) => entry.id === keywordEntry.id), false);
 await deleteWorldBookBook(dlcBook.id, ctx);
+await deleteWorldBookBook(assistedBookId, ctx);
 assert.equal((await listWorldBooks(ctx)).some((book) => book.id === dlcBook.id), false);
+assert.equal((await listWorldBooks(ctx)).some((book) => book.id === assistedBookId), false);
 assert.equal((await listWorldBookEntries(ctx)).some((entry) => entry.id === dlcEntry.id), false, "deleting a book removes its entries");
 assert.equal((await listWorldBookEntries(ctx)).some((entry) => entry.id === inactiveDlcEntry.id), false, "deleting a book removes all DLC entries");
 
@@ -172,4 +224,4 @@ assert.equal(Array.isArray(savedFile.entries), true);
 await writeJson(paths(ctx).worldBook, savedFile);
 assert.equal((await listWorldBooks(ctx)).length, 1);
 
-console.log("world-book books/entries/session-loaded prompt injection tests ok");
+console.log("world-book books/entries/session-loaded prompt injection + assistant draft tests ok");

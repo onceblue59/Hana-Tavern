@@ -4,11 +4,15 @@ const { getCharacter } = await import("../../lib/characters.js");
 const { getRoom, getRoomMembers, writeRoom } = await import("../../lib/rooms.js");
 const {
   buildWorldBookActivationPreview,
+  buildWorldBookAssistMessages,
   deleteWorldBookBook,
   deleteWorldBookEntry,
+  getWorldBookBook,
   listWorldBookEntries,
   listWorldBooks,
   normalizeLoadedWorldBookIds,
+  normalizeWorldBookAssistDraft,
+  parseWorldBookAssistDraftText,
   toggleWorldBookEntry,
   upsertWorldBookBook,
   upsertWorldBookEntry
@@ -19,6 +23,8 @@ export const actions = new Set([
   "list-world-book",
   "save-world-book-book",
   "delete-world-book-book",
+  "draft-world-book-from-text",
+  "save-world-book-draft",
   "toggle-loaded-world-book",
   "save-world-book-entry",
   "toggle-world-book-entry",
@@ -29,6 +35,90 @@ function enabledFromBody(body) {
   const raw = field(body, "enabled");
   if (!raw) return true;
   return raw !== "0" && raw !== "false" && raw !== "off";
+}
+
+
+function parseJsonField(value, fallback = null) {
+  const raw = String(value || "").trim();
+  if (!raw) return fallback;
+  try { return JSON.parse(raw); } catch { throw new Error("世界书草稿 JSON 无效。"); }
+}
+
+async function callWorldBookAssistant(messages = [], settings = {}, ctx = {}) {
+  if (typeof ctx.sampleText === "function") {
+    const prompt = messages.map((message) => `${message.role === "system" ? "System" : "User"}:\n${message.content}`).join("\n\n");
+    return String(await ctx.sampleText(prompt, {
+      model: settings.model || undefined,
+      temperature: Math.min(0.7, Number(settings.temperature) || 0.35),
+      topP: settings.topP ?? 0.9,
+      frequencyPenalty: settings.frequencyPenalty ?? 0.1,
+      maxTokens: Math.max(1200, Math.min(3000, Number(settings.maxTokens) || 1800))
+    }) || "").trim();
+  }
+  const { callModelAPI } = await import("../../lib/reply-service.js");
+  return callModelAPI(messages, {
+    ...settings,
+    temperature: Math.min(0.7, Number(settings.temperature) || 0.35),
+    maxTokens: Math.max(1200, Math.min(3000, Number(settings.maxTokens) || 1800))
+  });
+}
+
+async function buildAssistantDraft(body, ctx = {}) {
+  const sourceText = field(body, "sourceText") || field(body, "worldBookSource") || field(body, "text");
+  if (!String(sourceText || "").trim()) throw new Error("请先输入要拆分的世界观 / 剧情 / 设定文本。");
+  const settings = await readSettings(ctx);
+  const bookId = field(body, "bookId") || "";
+  const existingBook = bookId ? await getWorldBookBook(bookId, ctx) : null;
+  if (bookId && !existingBook) throw new Error("目标世界书不存在。");
+  const bookName = field(body, "bookName") || field(body, "name") || existingBook?.name || "";
+  const description = field(body, "description") || existingBook?.description || "";
+  const maxEntries = field(body, "maxEntries") || 12;
+  const messages = buildWorldBookAssistMessages({ sourceText, bookName, description, existingBook, maxEntries });
+  const raw = await callWorldBookAssistant(messages, settings, ctx);
+  if (!raw) throw new Error("AI 没有返回世界书草稿。");
+  const draft = parseWorldBookAssistDraftText(raw, { bookId: existingBook?.id || "", bookName, description, maxEntries });
+  if (existingBook?.id) {
+    draft.book.id = existingBook.id;
+    draft.book.name = draft.book.name || existingBook.name;
+    draft.book.description = draft.book.description || existingBook.description || "";
+  }
+  return { draft, raw };
+}
+
+async function saveAssistantDraft(body, ctx = {}) {
+  const explicitBookId = field(body, "bookId") || "";
+  const rawDraft = parseJsonField(field(body, "draftJson"), null);
+  if (!rawDraft) throw new Error("缺少要保存的世界书草稿。");
+  const existingBook = explicitBookId ? await getWorldBookBook(explicitBookId, ctx) : null;
+  if (explicitBookId && !existingBook) throw new Error("目标世界书不存在。");
+  const draft = normalizeWorldBookAssistDraft(rawDraft, { bookId: existingBook?.id || explicitBookId || rawDraft?.book?.id || "" });
+  if (!draft.entries.length) throw new Error("草稿没有可保存的条目。");
+
+  const book = existingBook || await upsertWorldBookBook({
+    id: draft.book.id,
+    name: draft.book.name,
+    description: draft.book.description,
+    enabled: true
+  }, ctx);
+
+  const savedEntries = [];
+  for (const entry of draft.entries) {
+    savedEntries.push(await upsertWorldBookEntry({
+      ...entry,
+      bookId: book.id
+    }, ctx));
+  }
+
+  const loadAfterSave = field(body, "loadAfterSave") !== "0";
+  if (loadAfterSave) {
+    const target = await currentWorldBookTarget(ctx);
+    if (target.type === "room" ? target.room?.id : target.chat?.id) {
+      const current = normalizeLoadedWorldBookIds(target.loadedWorldBookIds || []);
+      if (!current.includes(book.id)) await writeLoadedWorldBookIds(target, [...current, book.id], ctx);
+    }
+  }
+
+  return { book, savedEntries, loadedAfterSave: loadAfterSave };
 }
 
 function sessionFromState(state = {}) {
@@ -146,6 +236,18 @@ export async function handleWorldBookAction(action, body, ctx = {}) {
       await writeLoadedWorldBookIds(target, target.loadedWorldBookIds.filter((id) => id !== bookId), ctx);
     }
     return { type: "ajax-ok", data: await actionPayload(ctx) };
+  }
+
+
+
+  if (action === "draft-world-book-from-text") {
+    const { draft, raw } = await buildAssistantDraft(body, ctx);
+    return { type: "ajax-ok", data: { ...(await actionPayload(ctx)), worldBookDraft: draft, worldBookDraftRaw: raw } };
+  }
+
+  if (action === "save-world-book-draft") {
+    const saved = await saveAssistantDraft(body, ctx);
+    return { type: "ajax-ok", data: { ...(await actionPayload(ctx)), worldBookDraftSaved: saved } };
   }
 
   if (action === "toggle-loaded-world-book") {
