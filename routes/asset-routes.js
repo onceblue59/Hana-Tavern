@@ -2,6 +2,7 @@
 
 const { readSettings, paths } = await import("../lib/store.js");
 const { getCharacter } = await import("../lib/characters.js");
+const { getRoom } = await import("../lib/rooms.js");
 const { readFile } = await import("node:fs/promises");
 const { basename, join } = await import("node:path");
 const { readAvatarDataUri, imageContentType } = await import("./page-data.js");
@@ -34,6 +35,17 @@ export default function registerAssetRoutes(app, ctx = {}) {
     const char = await getCharacter(charId, ctx);
     if (!char?.backgroundPath) return c.body(null, 404);
     const p = join(paths(ctx).assets, "characters", charId, basename(char.backgroundPath));
+    try {
+      const buf = await readFile(p);
+      return new Response(new Uint8Array(buf), { status: 200, headers: { "Content-Type": imageContentType(p), "Cache-Control": "no-store" } });
+    } catch (e) { return c.body(null, 404); }
+  });
+
+  app.get("/room-background/:roomId", async (c) => {
+    const roomId = c.req.param("roomId");
+    const room = await getRoom(roomId, ctx);
+    if (!room?.ambientBackgroundPath) return c.body(null, 404);
+    const p = join(paths(ctx).assets, "rooms", roomId, basename(room.ambientBackgroundPath));
     try {
       const buf = await readFile(p);
       return new Response(new Uint8Array(buf), { status: 200, headers: { "Content-Type": imageContentType(p), "Cache-Control": "no-store" } });

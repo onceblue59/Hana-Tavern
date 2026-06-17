@@ -1,9 +1,10 @@
 // routes/actions/room-actions.js — Room actions via POST /page
 // All room operations go through page actions.
 
-import { field } from "./utils.js";
-import { ensureStore, readSettings, readState, writeState, setSessionUpdate, createId, nowIso } from "../../lib/store.js";
+import { field, saveBackgroundFile } from "./utils.js";
+import { ensureStore, readSettings, readState, writeState, setSessionUpdate, createId, nowIso, paths } from "../../lib/store.js";
 import { getCharacter } from "../../lib/characters.js";
+import { join } from "node:path";
 import { getChat } from "../../lib/chats.js";
 import {
   createRoom, getRoom, getRoomMembers, deleteRoom, writeRoom,
@@ -32,6 +33,8 @@ export const actions = new Set([
   "select-room",
   "delete-room",
   "rename-room",
+  "save-room-background",
+  "remove-room-background",
   "send-room-message",
   "generate-room-reply",
   "regenerate-room-reply",
@@ -334,6 +337,75 @@ export async function handleRoomAction(action, body, ctx = {}) {
       };
     }
     return { type: "ok", text: `房间已重命名为"${updated.name}"。` };
+  }
+
+  // ── save-room-background ──
+  if (action === "save-room-background") {
+    const state = await readState(ctx);
+    const roomId = resolveRoomIdForAction(body, state);
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const backgroundFile = body.backgroundFile;
+    if (!backgroundFile || typeof backgroundFile.arrayBuffer !== "function" || backgroundFile.size <= 0) {
+      throw new Error("请选择房间背景图。");
+    }
+
+    const saved = await saveBackgroundFile({
+      file: backgroundFile,
+      dir: join(paths(ctx).assets, "rooms", room.id),
+      fallbackName: "background-ambient.webp"
+    });
+
+    const updated = await writeRoom({
+      ...room,
+      ambientBackgroundPath: saved.fileName,
+      ambientBackgroundUpdatedAt: nowIso()
+    }, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const [settings, members] = await Promise.all([readSettings(ctx), getRoomMembers(updated, ctx)]);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          activeRoomId: updated.id,
+          renderContext: renderContextForRoom(updated, members, settings, state)
+        }
+      };
+    }
+    return { type: "ok", text: "房间背景已更新。" };
+  }
+
+  // ── remove-room-background ──
+  if (action === "remove-room-background") {
+    const state = await readState(ctx);
+    const roomId = resolveRoomIdForAction(body, state);
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    const updated = await writeRoom({
+      ...room,
+      ambientBackgroundPath: "",
+      ambientBackgroundUpdatedAt: nowIso()
+    }, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const [settings, members] = await Promise.all([readSettings(ctx), getRoomMembers(updated, ctx)]);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          activeRoomId: updated.id,
+          renderContext: renderContextForRoom(updated, members, settings, state)
+        }
+      };
+    }
+    return { type: "ok", text: "房间背景已移除。" };
   }
 
   // ── send-room-message ──

@@ -95,24 +95,26 @@
     return saveBlobProduced(fileName, function(){ return blob; }, pickerTypes);
   }
   async function saveBlobProduced(fileName, createBlob, pickerTypes) {
-    if (typeof window.showSaveFilePicker !== "function") {
-      throw new Error("当前 Hana / 浏览器 iframe 没有开放系统保存文件对话框，已阻止静默下载。请在 Hana 宿主中开放 File System Access 保存能力后重试。");
+    if (typeof window.showSaveFilePicker === "function") {
+      try {
+        var handle = await window.showSaveFilePicker({
+          suggestedName: fileName,
+          types: pickerTypes || [],
+          excludeAcceptAllOption: false
+        });
+        var pickedBlob = await createBlob();
+        var writable = await handle.createWritable();
+        await writable.write(pickedBlob);
+        await writable.close();
+        return "picker";
+      } catch (error) {
+        if (error && error.name === "AbortError") return "cancelled";
+        console.warn("[hana] save picker unavailable, fallback to download", error && (error.message || error.name) || error);
+      }
     }
-    try {
-      var handle = await window.showSaveFilePicker({
-        suggestedName: fileName,
-        types: pickerTypes || [],
-        excludeAcceptAllOption: false
-      });
-      var blob = await createBlob();
-      var writable = await handle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-      return "picker";
-    } catch (error) {
-      if (error && error.name === "AbortError") return "cancelled";
-      throw error;
-    }
+    var blob = await createBlob();
+    downloadBlob(fileName, blob);
+    return "download";
   }
   function downloadJson(fileName, payload) {
     downloadBlob(fileName, new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" }));
@@ -134,10 +136,36 @@
       img.src = src;
     });
   }
-  function canvasBlob(canvas, type) {
+  function canvasBlob(canvas, type, quality) {
     return new Promise(function(resolve, reject){
-      canvas.toBlob(function(blob){ blob ? resolve(blob) : reject(new Error("PNG 生成失败。")); }, type || "image/png");
+      canvas.toBlob(function(blob){ blob ? resolve(blob) : reject(new Error("图片生成失败。")); }, type || "image/png", quality);
     });
+  }
+  async function makeLowResAmbientBlob(file) {
+    if (!file || !/^image\//.test(String(file.type || ""))) throw new Error("请选择图片文件。");
+    var url = URL.createObjectURL(file);
+    try {
+      var img = await loadImage(url);
+      if (!img || !img.width || !img.height) throw new Error("背景图读取失败。");
+      var maxEdge = 480;
+      var scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
+      var width = Math.max(1, Math.round(img.width * scale));
+      var height = Math.max(1, Math.round(img.height * scale));
+      var canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      var ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, width, height);
+      try {
+        var webp = await canvasBlob(canvas, "image/webp", .72);
+        return { blob: webp, fileName: "background-ambient.webp" };
+      } catch (_) {
+        var jpeg = await canvasBlob(canvas, "image/jpeg", .78);
+        return { blob: jpeg, fileName: "background-ambient.jpg" };
+      }
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   }
   function writeWrappedText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
     var source = String(text || "").replace(/\s+/g, " ").trim();
@@ -313,11 +341,20 @@
     if (!character || !character.id || !character.backgroundPath) return "";
     return routeUrl("/background/" + encodeURIComponent(character.id) + "?v=" + encodeURIComponent(character.backgroundUpdatedAt || character.updatedAt || character.backgroundPath || ""));
   }
+  function roomAmbientBackgroundUrl(room) {
+    if (!room || !room.id || !room.ambientBackgroundPath) return "";
+    return routeUrl("/room-background/" + encodeURIComponent(room.id) + "?v=" + encodeURIComponent(room.ambientBackgroundUpdatedAt || room.updatedAt || room.ambientBackgroundPath || ""));
+  }
+  function renderImageAmbient(kind, src) {
+    if (!src) return "";
+    var cls = kind === "room" ? "chat-room-ambient" : "chat-avatar-ambient";
+    return '<div class="chat-image-ambient ' + cls + '" style="--ambient-image: url(&quot;' + attr(src) + '&quot;)">' +
+      '<span class="ambient-main"></span><span class="ambient-shard s1"></span><span class="ambient-shard s2"></span><span class="ambient-shard s3"></span><span class="ambient-shard s4"></span><span class="ambient-shard s5"></span></div>';
+  }
   function renderAmbientBackgroundLayer() {
-    var ch = currentContextCharacter();
-    var src = ch ? avatarUrl(ch, "character") : "";
-    var shards = src ? '<div class="chat-avatar-ambient" style="--avatar-bg: url(&quot;' + attr(src) + '&quot;)"><span></span><span></span><span></span><span></span><span></span></div>' : '';
-    return '<div class="chat-ambient-backdrop" aria-hidden="true">' + shards + '<div class="chat-ambient-glow"></div></div>';
+    var mode = currentMode();
+    var src = mode === "room" ? roomAmbientBackgroundUrl(boot.activeRoom) : (boot.activeCharacter ? avatarUrl(boot.activeCharacter, "character") : "");
+    return '<div class="chat-ambient-backdrop" aria-hidden="true">' + renderImageAmbient(mode === "room" ? "room" : "avatar", src) + '<div class="chat-ambient-glow"></div></div>';
   }
   function avatar(entity, cls, kind) {
     entity = entity || {};
@@ -1167,6 +1204,18 @@
         '</div></div>';
     }).join("");
   }
+  function renderRoomAmbientSettings() {
+    var room = boot.activeRoom || {};
+    var hasBg = !!room.ambientBackgroundPath;
+    var preview = hasBg ? '<div class="room-ambient-preview" style="--room-ambient-preview: url(&quot;' + attr(roomAmbientBackgroundUrl(room)) + '&quot;)"></div>' : '<div class="room-ambient-placeholder">未设置房间背景</div>';
+    return '<section class="inspector-section room-ambient-section"><div class="section-head"><span>🌌 房间环境背景</span></div>' +
+      preview +
+      '<p class="field-note">上传后会压缩成低清环境图，只用于聊天区毛玻璃光晕，避免大图切换卡顿。</p>' +
+      '<div class="button-row"><button type="button" class="button" data-upload-room-background>上传背景图</button>' +
+      '<button type="button" class="button" data-remove-room-background' + (hasBg ? '' : ' disabled') + '>移除</button>' +
+      '<input class="file-hidden" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" data-room-background-input></div></section>';
+  }
+
   function renderRoomManage() {
     var room = boot.activeRoom || {};
     var members = boot.roomMembers || [];
@@ -1217,6 +1266,7 @@
     var memberCount = (boot.roomMembers || []).length;
     return '<aside class="right-inspector"><div data-dock-content="room">' +
       '<section class="inspector-section room-rename-section"><div class="room-rename-top"><span class="room-rename-kicker">🏠 房间</span><span class="room-rename-count">' + h(memberCount) + ' 人</span></div><form class="room-rename-form" data-rename-room><input type="hidden" name="roomId" value="' + attr(room.id) + '"><input class="room-rename-input" data-room-rename-input name="name" value="' + attr(roomTitle(room)) + '" maxlength="60" placeholder="输入房间名" title="点击编辑房间名，按 Enter 保存"></form></section>' +
+      renderRoomAmbientSettings() +
       '<section class="inspector-section room-manage-card">' + renderRoomManage() + '</section>' +
       '<section class="inspector-section room-flow-section"><div class="mode-row"><span>发言模式</span><div class="segmented" data-room-mode-buttons><button class="' + (mode === 'free' ? 'active' : '') + '" data-set-room-mode="free">自由</button><button class="' + (mode === 'round_robin' ? 'active' : '') + '" data-set-room-mode="round_robin">轮流</button><button class="' + (mode === 'called' ? 'active' : '') + '" data-set-room-mode="called">点名</button></div></div>' + renderRoomStatusBoard() + '</section>' +
       '<section class="inspector-section member-console"><div class="section-head"><span>👥 成员 (' + h(memberCount) + ')</span></div><div class="member-list">' + renderMembers() + '</div></section></div></aside>';
@@ -1810,6 +1860,8 @@
           }
           if (result === "picker") {
             ui.characterExportStatus = "已保存。";
+          } else if (result === "download") {
+            ui.characterExportStatus = "已触发下载，请查看浏览器 / Hana 下载目录。";
           } else if (result === "cancelled") {
             ui.characterExportStatus = "已取消。";
           }
@@ -1851,6 +1903,38 @@
       var f = app.querySelector("[data-rename-room]");
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("rename-room", fd)); render(); }); });
     })();
+    ;(function(){
+      var input = app.querySelector("[data-room-background-input]");
+      var upload = app.querySelector("[data-upload-room-background]");
+      if (upload && input) {
+        upload.addEventListener("click", function(e){ e.preventDefault(); input.click(); });
+        input.addEventListener("change", function(){
+          if (!input.files || !input.files[0] || !boot.activeRoom) return;
+          var file = input.files[0];
+          input.value = "";
+          run(async function(){
+            var ambient = await makeLowResAmbientBlob(file);
+            var fd = new FormData();
+            fd.set("roomId", boot.activeRoom && boot.activeRoom.id || "");
+            fd.set("backgroundFile", ambient.blob, ambient.fileName);
+            mergeActionState(await pageAction("save-room-background", fd));
+            ui.tab = "rooms";
+            render();
+          });
+        });
+      }
+    })();
+    app.querySelectorAll("[data-remove-room-background]").forEach(function(btn){
+      btn.addEventListener("click", function(e){
+        e.preventDefault();
+        if (btn.disabled || !boot.activeRoom) return;
+        run(async function(){
+          mergeActionState(await pageAction("remove-room-background", { roomId: boot.activeRoom && boot.activeRoom.id || "" }));
+          ui.tab = "rooms";
+          render();
+        });
+      });
+    });
     app.querySelectorAll("[data-delete-room]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.stopPropagation(); confirmAction("删除房间", "删除该房间？", function(){ run(async function(){ mergeActionState(await pageAction("delete-room", { roomId: btn.dataset.deleteRoom })); await reload(); }); }); }); });
     app.querySelectorAll("[data-toggle-room-manage]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.roomManageOpen = !ui.roomManageOpen; if (!ui.roomManageOpen) { ui.roomAddOpen = false; ui.roomRemoveMode = false; ui.deleteRoomConfirmId = ""; } render(); }); });
     app.querySelectorAll("[data-toggle-room-add]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.roomManageOpen = true; ui.roomAddOpen = !ui.roomAddOpen; ui.roomRemoveMode = false; ui.deleteRoomConfirmId = ""; render(); }); });
