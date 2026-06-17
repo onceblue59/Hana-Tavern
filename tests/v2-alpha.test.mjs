@@ -292,7 +292,12 @@ async function text(res) {
   assert.ok(js.includes("return speakers.map(function(member){ return { targetSpeakerId: member.id }; });"), "free mode targets every unmuted member once");
   assert.ok(js.includes("return speakers.map(function(){ return {}; });"), "round_robin mode runs one generation per unmuted member");
   assert.ok(js.includes("await runRoomReplyPlan(false, {});"), "room composer runs the full room reply plan after user send");
-  assert.ok(js.includes("extra.targetSpeakerId ? roomMemberById(extra.targetSpeakerId) : roomCurrentSpeaker()"), "stream pending bubble uses explicit room target speaker");
+  assert.ok(js.includes("function roomGenerationLock()"), "room generation lock helper exists");
+  assert.ok(js.includes("beginRoomGeneration(roomId, requestId"), "room generation starts an explicit UI lock");
+  assert.ok(js.includes("clearRoomGeneration(roomId, requestId)"), "room generation clears UI lock by room/request");
+  assert.ok(js.includes('data-room-generation="1"'), "room generation status is rendered in the room inspector");
+  assert.ok(js.includes("roomGenerationLock() ? ' disabled' : ''"), "room regenerate buttons are disabled while room generation is active");
+  assert.ok(js.includes("function roomGenerationSpeaker(extra, messageId)"), "room generation lock resolves the visible speaker name");
   console.log("  Room free/round reply loop guard: ok");
 }
 

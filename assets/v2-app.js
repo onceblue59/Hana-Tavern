@@ -24,7 +24,8 @@
     roomDraft: "",
     composerMenuOpen: false,
     inputMode: "character",
-    pendingActDivider: null
+    pendingActDivider: null,
+    roomGeneration: null
   };
 
   function h(value) {
@@ -118,6 +119,23 @@
   }
   function roomMemberById(id) {
     return byId(boot.roomMembers || [], id);
+  }
+  function roomGenerationLock() {
+    var lock = ui.roomGeneration;
+    if (!lock) return null;
+    var activeId = activeRoomId && activeRoomId();
+    if (lock.roomId && activeId && String(lock.roomId) !== String(activeId)) return null;
+    return lock;
+  }
+  function isRoomGenerating(roomId) {
+    var lock = ui.roomGeneration;
+    if (!lock) return false;
+    if (!roomId || !lock.roomId) return true;
+    return String(lock.roomId) === String(roomId);
+  }
+  function roomGenerationText(lock) {
+    lock = lock || roomGenerationLock();
+    return ((lock && lock.speakerName) || "角色") + "正在发言…";
   }
   function roomSpeakableMembers() {
     var room = boot.activeRoom || {};
@@ -305,7 +323,7 @@
     var footerRight = "";
     if (!pending && !isEditing) {
       if (!isUser && !isNarration) {
-        if (mode === "room") footerRight += '<button type="button" class="msg-action-btn" data-room-regenerate="' + attr(message.id) + '" title="重新生成">↻</button>';
+        if (mode === "room") footerRight += '<button type="button" class="msg-action-btn" data-room-regenerate="' + attr(message.id) + '" title="重新生成"' + (roomGenerationLock() ? ' disabled' : '') + '>↻</button>';
         else footerRight += '<button type="button" class="msg-action-btn" data-regenerate-msg="' + attr(message.id) + '" title="重新生成">↻</button>';
       }
       footerRight += '<button type="button" class="msg-action-btn" data-edit-msg="' + attr(message.id) + '" title="编辑">✎</button>';
@@ -425,10 +443,12 @@
     var narration = ui.inputMode === "narration";
     if (mode === "room") {
       var room = boot.activeRoom;
-      var disabled = !room ? ' disabled' : '';
+      var generationLock = roomGenerationLock();
+      var disabled = (!room || generationLock) ? ' disabled' : '';
+      var placeholder = generationLock ? roomGenerationText(generationLock) : (room ? (narration ? "输入旁白 / 场景 / 事件" : "输入消息") : "请选择房间");
       return '<form class="composer room-composer' + (narration ? ' narration-mode' : '') + '" data-room-composer>' +
         renderComposerMenu("room", disabled) +
-        '<textarea name="message" data-keep-enabled="1" placeholder="' + h(room ? (narration ? "输入旁白 / 场景 / 事件" : "输入消息") : "请选择房间") + '"' + disabled + '>' + h(ui.roomDraft || "") + '</textarea>' +
+        '<textarea name="message" data-keep-enabled="1" placeholder="' + h(placeholder) + '"' + disabled + '>' + h(ui.roomDraft || "") + '</textarea>' +
         '<button class="send-btn"' + disabled + ' title="发送">➤</button></form>';
     }
     var disabledSingle = !boot.activeCharacter ? ' disabled' : '';
@@ -607,6 +627,7 @@
     var nextId = room.nextSpeakerId || "";
     var mutedIds = new Set((room.mutedMemberIds || []).map(String));
     var members = boot.roomMembers || [];
+    var generationLock = roomGenerationLock();
     if (!members.length) return '<div class="empty slim">房间没有成员</div>';
     function controlButton(kind, active, title, actionAttrName, id, icon, label, disabled) {
       return '<button type="button" class="member-control-btn ' + kind + (active ? ' active' : '') + '" title="' + attr(title) + '" ' + actionAttrName + '="' + attr(id) + '"' + (disabled ? ' disabled' : '') + '>' +
@@ -616,15 +637,16 @@
     }
     return members.map(function(m){
       var muted = mutedIds.has(String(m.id));
-      var status = muted ? '已闭麦' : (m.id === currentId ? '正在发言' : (m.id === nextId ? '下一位' : '候场'));
-      var rowClass = 'inspector-member' + (m.id === currentId ? ' current' : '') + (m.id === nextId ? ' next' : '') + (muted ? ' muted' : '');
+      var generatingThis = generationLock && String(generationLock.speakerId || "") === String(m.id);
+      var status = generatingThis ? '正在发言…' : (muted ? '已闭麦' : (m.id === currentId ? '正在发言' : (m.id === nextId ? '下一位' : '候场')));
+      var rowClass = 'inspector-member' + (m.id === currentId ? ' current' : '') + (m.id === nextId ? ' next' : '') + (muted ? ' muted' : '') + (generatingThis ? ' generating' : '');
       return '<div class="' + rowClass + '">' +
         avatar(m, "small", "character") +
         '<div class="member-text"><strong>' + h(m.name) + '</strong><span>' + h(status) + '</span></div>' +
         '<div class="member-controls member-controls-compact">' +
-          controlButton('mute', muted, muted ? '解除禁言' : '禁言 / 闭麦', 'data-toggle-mute-member', m.id, '🎙️', muted ? '闭麦' : '禁言', false) +
-          controlButton('next', m.id === nextId, '设为下一位', 'data-set-next', m.id, '⏭️', '下一位', muted) +
-          controlButton('force', false, '唤醒 / 强制发言', 'data-force-speaker', m.id, '⚡', '发言', false) +
+          controlButton('mute', muted, muted ? '解除禁言' : '禁言 / 闭麦', 'data-toggle-mute-member', m.id, '🎙️', muted ? '闭麦' : '禁言', !!generationLock) +
+          controlButton('next', m.id === nextId, '设为下一位', 'data-set-next', m.id, '⏭️', '下一位', muted || !!generationLock) +
+          controlButton('force', false, '唤醒 / 强制发言', 'data-force-speaker', m.id, '⚡', '发言', !!generationLock) +
         '</div></div>';
     }).join("");
   }
@@ -653,6 +675,7 @@
     var current = roomCurrentSpeaker();
     var next = roomNextSpeaker();
     var mutedIds = new Set((room.mutedMemberIds || []).map(String));
+    var generationLock = roomGenerationLock();
     function row(kind, member) {
       var isCurrent = kind === "current";
       var icon = isCurrent ? '⚡' : '⏳';
@@ -665,7 +688,8 @@
         (missing ? '<div class="avatar small initial">?</div>' : avatar(member, "small", "character")) +
         '<div class="room-status-text"><strong>' + h(name) + '</strong><span>' + h(muted ? '已闭麦' : label) + '</span></div></div>';
     }
-    return '<div class="room-status-board">' + row('current', current) + row('next', next) + '</div>';
+    var generating = generationLock ? '<div class="room-generation-status" data-room-generation="1"><span class="spinner room-generation-spinner" aria-hidden="true"></span><span>' + h(roomGenerationText(generationLock)) + '</span></div>' : '';
+    return '<div class="room-status-board">' + generating + row('current', current) + row('next', next) + '</div>';
   }
   function renderRoomInspector() {
     var room = boot.activeRoom;
@@ -823,7 +847,7 @@
     });
     textarea.addEventListener("keydown", function(e){
       if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
-      if (ui.busy) return;
+      if (ui.busy || (form.matches("[data-room-composer]") && isRoomGenerating(activeRoomId()))) return;
       e.preventDefault();
       submitComposer(form);
     });
@@ -895,8 +919,30 @@
   function isStillActiveRoom(roomId) {
     return !!roomId && activeRoomId() === roomId;
   }
+  function roomGenerationSpeaker(extra, messageId) {
+    extra = extra || {};
+    if (messageId && boot.activeRoom) {
+      var original = (boot.activeRoom.messages || []).find(function(m){ return m && String(m.id) === String(messageId); });
+      if (original) return roomMemberById(original.speakerId) || { id: original.speakerId || "", name: original.speakerName || "角色" };
+    }
+    if (extra.targetSpeakerId) return roomMemberById(extra.targetSpeakerId) || { id: extra.targetSpeakerId, name: "角色" };
+    return roomCurrentSpeaker() || (boot.roomMembers || [])[0] || { id: "", name: "角色" };
+  }
+  function beginRoomGeneration(roomId, requestId, speaker, label) {
+    if (isRoomGenerating(roomId)) throw new Error(roomGenerationText(ui.roomGeneration));
+    speaker = speaker || { id: "", name: "角色" };
+    ui.roomGeneration = { roomId: roomId || activeRoomId(), requestId: requestId || "", speakerId: speaker.id || "", speakerName: speaker.name || "角色", label: label || "" };
+  }
+  function clearRoomGeneration(roomId, requestId) {
+    var lock = ui.roomGeneration;
+    if (!lock) return;
+    if (roomId && lock.roomId && String(lock.roomId) !== String(roomId)) return;
+    if (requestId && lock.requestId && String(lock.requestId) !== String(requestId)) return;
+    ui.roomGeneration = null;
+  }
 
   async function sendRoom(form) {
+    if (isRoomGenerating(activeRoomId())) return showError(new Error(roomGenerationText(ui.roomGeneration)));
     var text = (new FormData(form).get("message") || "").toString().trim();
     if (!text || !boot.activeRoom) return;
     await run(async function(){
@@ -923,6 +969,7 @@
     return [{}];
   }
   async function runRoomReplyPlan(force, extra) {
+    if (isRoomGenerating(activeRoomId())) throw new Error(roomGenerationText(ui.roomGeneration));
     var plan = roomReplyPlan(extra);
     for (var i = 0; i < plan.length; i++) {
       var payload = Object.assign({}, plan[i]);
@@ -934,25 +981,57 @@
   async function generateRoom(force, extra) {
     extra = extra || {};
     var roomId = activeRoomId();
-    var data = await pageAction("generate-room-reply", Object.assign({ roomId: roomId, requestId: makeRequestId("room-gen"), forceContinue: force ? "1" : "" }, extra));
-    mergeActionState(data); render(); scrollDown(true);
+    var requestId = makeRequestId("room-gen");
+    beginRoomGeneration(roomId, requestId, roomGenerationSpeaker(extra), "generate");
+    render();
+    var succeeded = false;
+    try {
+      var data = await pageAction("generate-room-reply", Object.assign({ roomId: roomId, requestId: requestId, forceContinue: force ? "1" : "" }, extra));
+      mergeActionState(data);
+      succeeded = true;
+    } finally {
+      clearRoomGeneration(roomId, requestId);
+      render();
+      if (succeeded) scrollDown(true);
+    }
   }
   async function streamRoom(force, extra) {
     extra = extra || {};
     var roomId = activeRoomId();
     var requestId = makeRequestId("room-stream");
-    var current = extra.targetSpeakerId ? roomMemberById(extra.targetSpeakerId) : roomCurrentSpeaker();
+    var current = roomGenerationSpeaker(extra);
+    beginRoomGeneration(roomId, requestId, current, "stream");
     var pending = { id: "pending-room-" + Date.now(), type: "message", role: "assistant", speakerId: (current && current.id) || extra.targetSpeakerId || (boot.activeRoom && boot.activeRoom.currentSpeakerId) || "", speakerName: current && current.name || "角色", content: "", displayContent: "", status: "pending" };
     appendLocalMessage(pending, "room"); render();
     var accumulated = "";
-    await readSse("generate-room-reply-stream", Object.assign({ roomId: roomId, requestId: requestId, forceContinue: force ? "1" : "" }, extra), function(event, data){
-      if (!isStillActiveRoom(roomId)) return;
-      if (event === "delta") { accumulated += data.text || ""; var row = app.querySelector('[data-msg-id="' + pending.id + '"] .message-content'); if (row) row.innerHTML = renderContent(accumulated); scrollDown(true); }
-      else if (event === "final") { if (data.roomId && data.roomId !== roomId) return; removePending(pending.id, "room"); appendLocalMessage(data.message, "room"); if (data.renderContext) boot.renderContext = data.renderContext; render(); scrollDown(true); }
-      else if (event === "error") { removePending(pending.id, "room"); appendLocalMessage({ id: pending.id + "-error", type: "message", role: "assistant", speakerId: pending.speakerId, speakerName: pending.speakerName, content: data.error || "Stream failed.", error: true }, "room"); render(); }
-    });
-    try { await reload(); } catch (_) {}
+    try {
+      await readSse("generate-room-reply-stream", Object.assign({ roomId: roomId, requestId: requestId, forceContinue: force ? "1" : "" }, extra), function(event, data){
+        if (!isStillActiveRoom(roomId)) return;
+        if (event === "delta") { accumulated += data.text || ""; var row = app.querySelector('[data-msg-id="' + pending.id + '"] .message-content'); if (row) row.innerHTML = renderContent(accumulated); scrollDown(true); }
+        else if (event === "final") { if (data.roomId && data.roomId !== roomId) return; removePending(pending.id, "room"); appendLocalMessage(data.message, "room"); if (data.renderContext) boot.renderContext = data.renderContext; render(); scrollDown(true); }
+        else if (event === "error") { var errorText = data.error || "Stream failed."; clearRoomGeneration(roomId, requestId); removePending(pending.id, "room"); appendLocalMessage({ id: pending.id + "-error", type: "message", role: "assistant", speakerId: pending.speakerId, speakerName: pending.speakerName, content: errorText, error: true }, "room"); ui.error = errorText; render(); }
+      });
+      try { await reload(); } catch (_) {}
+    } finally {
+      clearRoomGeneration(roomId, requestId);
+      render();
+    }
   }
+
+  async function regenerateRoom(messageId) {
+    var roomId = activeRoomId();
+    var requestId = makeRequestId("room-regen");
+    beginRoomGeneration(roomId, requestId, roomGenerationSpeaker({}, messageId), "regenerate");
+    render();
+    try {
+      mergeActionState(await pageAction("regenerate-room-reply", { roomId: roomId, requestId: requestId, messageId: messageId }));
+      await reload();
+    } finally {
+      clearRoomGeneration(roomId, requestId);
+      render();
+    }
+  }
+
   async function streamRoomRegenerate(messageId) {
     var room = boot.activeRoom || {};
     var roomId = activeRoomId();
@@ -961,31 +1040,39 @@
     var idx = messages.findIndex(function(m){ return m && m.id === messageId; });
     if (idx < 0) { await streamRoom(false, { regenerate: true, messageId: messageId }); return; }
     var original = messages[idx] || {};
+    beginRoomGeneration(roomId, requestId, roomGenerationSpeaker({}, messageId), "regenerate");
     messages[idx] = Object.assign({}, original, { content: "", displayContent: "", status: "pending", error: false });
     render();
     var accumulated = "";
-    await readSse("regenerate-room-reply-stream", { roomId: roomId, requestId: requestId, messageId: messageId }, function(event, data){
-      if (!isStillActiveRoom(roomId)) return;
-      if (event === "delta") {
-        accumulated += data.text || "";
-        var row = app.querySelector('[data-msg-id="' + messageId + '"] .message-content');
-        if (row) row.innerHTML = renderContent(accumulated);
-      } else if (event === "final") {
-        if (data.roomId && data.roomId !== roomId) return;
-        var current = (boot.activeRoom && boot.activeRoom.messages) || [];
-        var finalIdx = current.findIndex(function(m){ return m && m.id === messageId; });
-        if (finalIdx >= 0) current[finalIdx] = data.message;
-        else appendLocalMessage(data.message, "room");
-        if (data.renderContext) boot.renderContext = data.renderContext;
-        render();
-      } else if (event === "error") {
-        var currentErr = (boot.activeRoom && boot.activeRoom.messages) || [];
-        var errIdx = currentErr.findIndex(function(m){ return m && m.id === messageId; });
-        if (errIdx >= 0) currentErr[errIdx] = Object.assign({}, original, { content: data.error || "Stream failed.", displayContent: data.error || "Stream failed.", error: true, status: "done" });
-        render();
-      }
-    });
-    try { await reload(); } catch (_) {}
+    try {
+      await readSse("regenerate-room-reply-stream", { roomId: roomId, requestId: requestId, messageId: messageId }, function(event, data){
+        if (!isStillActiveRoom(roomId)) return;
+        if (event === "delta") {
+          accumulated += data.text || "";
+          var row = app.querySelector('[data-msg-id="' + messageId + '"] .message-content');
+          if (row) row.innerHTML = renderContent(accumulated);
+        } else if (event === "final") {
+          if (data.roomId && data.roomId !== roomId) return;
+          var current = (boot.activeRoom && boot.activeRoom.messages) || [];
+          var finalIdx = current.findIndex(function(m){ return m && m.id === messageId; });
+          if (finalIdx >= 0) current[finalIdx] = data.message;
+          else appendLocalMessage(data.message, "room");
+          if (data.renderContext) boot.renderContext = data.renderContext;
+          render();
+        } else if (event === "error") {
+          var errorText = data.error || "Stream failed.";
+          var currentErr = (boot.activeRoom && boot.activeRoom.messages) || [];
+          var errIdx = currentErr.findIndex(function(m){ return m && m.id === messageId; });
+          if (errIdx >= 0) currentErr[errIdx] = Object.assign({}, original, { content: errorText, displayContent: errorText, error: true, status: "done" });
+          ui.error = errorText;
+          render();
+        }
+      });
+      try { await reload(); } catch (_) {}
+    } finally {
+      clearRoomGeneration(roomId, requestId);
+      render();
+    }
   }
   async function readSse(action, data, onEvent) {
     var fd = new FormData();
@@ -1057,7 +1144,7 @@
       if (f) { f.addEventListener("submit", function(e){ e.preventDefault(); sendRoom(e.currentTarget); }); bindEnterToSend(f); }
     })();
     var cont = app.querySelector("[data-room-continue]");
-    if (cont) cont.addEventListener("click", function(){ run(async function(){ await runRoomReplyPlan(true, {}); }); });
+    if (cont) cont.addEventListener("click", function(){ if (isRoomGenerating(activeRoomId())) return showError(new Error(roomGenerationText(ui.roomGeneration))); run(async function(){ await runRoomReplyPlan(true, {}); }); });
 
     app.querySelectorAll("[data-select-character]").forEach(function(btn){
       btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); run(async function(){ mergeActionState(await pageAction("select-character", { characterId: btn.dataset.selectCharacter })); ui.tab = "single"; ui.inspector = "character"; ui.characterDetailOpen = false; ui.charMenu = false; render(); }); });
@@ -1197,9 +1284,9 @@
         await reload();
       });
     }); });
-    app.querySelectorAll("[data-set-current]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setCurrent })); render(); }); }); });
-    app.querySelectorAll("[data-set-next]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("set-room-next-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setNext })); render(); }); }); });
-    app.querySelectorAll("[data-force-speaker]").forEach(function(btn){ btn.addEventListener("click", function(){ var speakerId = btn.dataset.forceSpeaker; run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: speakerId })); await runRoomReplyPlan(true, { targetSpeakerId: speakerId }); }); }); });
+    app.querySelectorAll("[data-set-current]").forEach(function(btn){ btn.addEventListener("click", function(){ if (isRoomGenerating(activeRoomId())) return; run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setCurrent })); render(); }); }); });
+    app.querySelectorAll("[data-set-next]").forEach(function(btn){ btn.addEventListener("click", function(){ if (isRoomGenerating(activeRoomId())) return; run(async function(){ mergeActionState(await pageAction("set-room-next-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: btn.dataset.setNext })); render(); }); }); });
+    app.querySelectorAll("[data-force-speaker]").forEach(function(btn){ btn.addEventListener("click", function(){ if (isRoomGenerating(activeRoomId())) return showError(new Error(roomGenerationText(ui.roomGeneration))); var speakerId = btn.dataset.forceSpeaker; run(async function(){ mergeActionState(await pageAction("set-room-current-speaker", { roomId: boot.activeRoom && boot.activeRoom.id, speakerId: speakerId })); await runRoomReplyPlan(true, { targetSpeakerId: speakerId }); }); }); });
     app.querySelectorAll("[data-set-room-mode]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("update-room-mode", { roomId: boot.activeRoom && boot.activeRoom.id, mode: btn.dataset.setRoomMode })); render(); }); }); });
     ;(function(){
       var f = app.querySelector("[data-add-member]");
@@ -1207,6 +1294,7 @@
     })();
     app.querySelectorAll("[data-remove-member]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("remove-room-member", { roomId: boot.activeRoom && boot.activeRoom.id, characterId: btn.dataset.removeMember })); ui.roomManageOpen = true; ui.roomRemoveMode = true; render(); }); }); });
     app.querySelectorAll("[data-toggle-mute-member]").forEach(function(btn){ btn.addEventListener("click", function(){
+      if (isRoomGenerating(activeRoomId())) return;
       var roomId = boot.activeRoom && boot.activeRoom.id;
       var characterId = btn.dataset.toggleMuteMember;
       if (!roomId || !characterId) return;
@@ -1233,7 +1321,7 @@
   messageId: btn.dataset.deleteMsg
 })); await reload(); }); }); });
     app.querySelectorAll("[data-regenerate-msg]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamSingleRegenerate(btn.dataset.regenerateMsg); else { mergeActionState(await pageAction("regenerate-last", { messageId: btn.dataset.regenerateMsg })); await reload(); } }); }); });
-    app.querySelectorAll("[data-room-regenerate]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamRoomRegenerate(btn.dataset.roomRegenerate); else { mergeActionState(await pageAction("regenerate-room-reply", { roomId: activeRoomId(), requestId: makeRequestId("room-regen"), messageId: btn.dataset.roomRegenerate })); await reload(); } }); }); });
+    app.querySelectorAll("[data-room-regenerate]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); if (isRoomGenerating(activeRoomId())) return showError(new Error(roomGenerationText(ui.roomGeneration))); runSoft(async function(){ if (boot.settings && boot.settings.streamEnabled !== false) await streamRoomRegenerate(btn.dataset.roomRegenerate); else await regenerateRoom(btn.dataset.roomRegenerate); }); }); });
     app.querySelectorAll("[data-switch-version]").forEach(function(btn){ btn.addEventListener("click", function(){ if (btn.disabled || Number(btn.dataset.versionIdx) < 0) return; var target = currentMessageTarget(); run(async function(){ mergeActionState(await pageAction("switch-version", { chatId: target.type === "single" ? target.chatId : "", roomId: target.type === "room" ? target.roomId : "", messageId: btn.dataset.switchVersion, versionIdx: btn.dataset.versionIdx })); await reload(); }); }); });
     app.querySelectorAll("[data-edit-msg]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); ui.editingMessageId = btn.dataset.editMsg; render(); }); });
     var cancelEdit = app.querySelector("[data-cancel-edit]");
