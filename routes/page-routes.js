@@ -9,7 +9,7 @@ import { ensureStore, readSettings, readState } from "../lib/store.js";
 import { getCharacter, listCharacters } from "../lib/characters.js";
 import { getChat, listChatsForCharacter } from "../lib/chats.js";
 import { getRoom, getRoomMembers, listRoomSummaries } from "../lib/rooms.js";
-import { listWorldBookEntries } from "../lib/world-book.js";
+import { listWorldBookEntries, listWorldBooks, normalizeLoadedWorldBookIds } from "../lib/world-book.js";
 import { enrichMessages, escapeHtml } from "../lib/message-renderer.js";
 import { scriptJson } from "./page-data.js";
 import { streamReplyResponse } from "./stream-routes.js";
@@ -106,21 +106,27 @@ export async function buildV2BootData(ctx = {}) {
     if (activeChat?.mode === "group") activeChat = null;
   }
 
+  const loadedWorldBookIds = normalizeLoadedWorldBookIds(
+    session?.type === "room" ? activeRoom?.loadedWorldBookIds : activeChat?.loadedWorldBookIds
+  );
   const worldBookContext = session?.type === "room"
     ? {
         type: "room",
-        roomId: activeRoom?.id || "",
-        characterIds: roomMembers.map((member) => member.id).filter(Boolean)
+        roomId: activeRoom?.id || ""
       }
     : {
         type: "single",
-        characterId: activeCharacter?.id || "",
-        characterIds: activeCharacter?.id ? [activeCharacter.id] : []
+        chatId: activeChat?.id || "",
+        characterId: activeCharacter?.id || ""
       };
-  const [worldBookEntries, allWorldBookEntries] = await Promise.all([
-    listWorldBookEntries(ctx, { ...worldBookContext, contextOnly: true }),
+  const [worldBookBooks, worldBookEntries] = await Promise.all([
+    listWorldBooks(ctx),
     listWorldBookEntries(ctx)
   ]);
+  const availableBookIds = new Set(worldBookBooks.map((book) => book.id));
+  const safeLoadedWorldBookIds = loadedWorldBookIds.filter((id) => availableBookIds.has(id));
+  const loadedWorldBookIdSet = new Set(safeLoadedWorldBookIds);
+  const loadedWorldBookEntries = worldBookEntries.filter((entry) => loadedWorldBookIdSet.has(entry.bookId));
 
   return {
     app: {
@@ -143,8 +149,12 @@ export async function buildV2BootData(ctx = {}) {
     activeChat: normalizeChatForClient(activeChat, settings),
     activeRoom: normalizeRoomForClient(activeRoom, settings),
     roomMembers: roomMembers.map(normalizeCharacterForClient),
+    worldBookBooks,
     worldBookEntries,
-    worldBookTotalCount: allWorldBookEntries.length,
+    worldBookTotalCount: worldBookEntries.length,
+    loadedWorldBookIds: safeLoadedWorldBookIds,
+    loadedWorldBookEntries,
+    loadedWorldBookEntryCount: loadedWorldBookEntries.length,
     worldBookContext
   };
 }

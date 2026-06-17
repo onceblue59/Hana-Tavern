@@ -360,32 +360,38 @@
     var legacyMap = s.characterMemories || {};
     return id ? (map[id] || legacyMap[id] || "") : "";
   }
+  function worldBookBooks() {
+    return Array.isArray(boot.worldBookBooks) ? boot.worldBookBooks : (Array.isArray(boot.books) ? boot.books : []);
+  }
   function currentWorldBookEntries() {
-    return Array.isArray(boot.worldBookEntries) ? boot.worldBookEntries : [];
+    return Array.isArray(boot.worldBookEntries) ? boot.worldBookEntries : (Array.isArray(boot.entries) ? boot.entries : []);
   }
-  function worldBookScopeLabel(entry) {
-    entry = entry || {};
-    if (entry.scope === "room") return "房间";
-    if (entry.scope === "character") {
-      var ch = byId(boot.characters || [], entry.characterId);
-      return "角色" + (ch && ch.name ? " · " + ch.name : "");
-    }
-    return "全局";
+  function loadedWorldBookIds() {
+    return Array.isArray(boot.loadedWorldBookIds) ? boot.loadedWorldBookIds : [];
   }
-  function worldBookDefaultScope() {
-    if (currentMode() === "room" && boot.activeRoom) return "room";
-    if (boot.activeCharacter) return "character";
-    return "global";
+  function loadedWorldBookEntries() {
+    var ids = new Set(loadedWorldBookIds().map(String));
+    return currentWorldBookEntries().filter(function(entry){ return ids.has(String(entry.bookId || "")); });
   }
-  function worldBookDefaultCharacterId() {
-    var ch = currentContextCharacter();
-    return ch && ch.id || "";
-  }
-  function worldBookDefaultRoomId() {
-    return boot.activeRoom && boot.activeRoom.id || "";
+  function worldBookById(id) {
+    return byId(worldBookBooks(), id);
   }
   function worldBookEntryById(id) {
     return byId(currentWorldBookEntries(), id);
+  }
+  function worldBookEntriesForBook(bookId) {
+    return currentWorldBookEntries().filter(function(entry){ return String(entry.bookId || "") === String(bookId || ""); });
+  }
+  function selectedWorldBookId() {
+    var modal = ui.modal || {};
+    var books = worldBookBooks();
+    if (modal.selectedBookId && worldBookById(modal.selectedBookId)) return modal.selectedBookId;
+    var loaded = loadedWorldBookIds().find(function(id){ return worldBookById(id); });
+    if (loaded) return loaded;
+    return books[0] && books[0].id || "";
+  }
+  function isWorldBookLoaded(bookId) {
+    return loadedWorldBookIds().map(String).indexOf(String(bookId || "")) !== -1;
   }
   function worldBookKeywordsText(entry) {
     return (entry && Array.isArray(entry.keywords) ? entry.keywords : []).join("，");
@@ -394,44 +400,68 @@
     var text = String(entry && entry.content || "").replace(/\s+/g, " ").trim();
     return text ? text.slice(0, 92) + (text.length > 92 ? "…" : "") : "暂无内容";
   }
-  function renderWorldBookScopeFields(entry) {
-    entry = entry || {};
-    var scope = entry.scope || worldBookDefaultScope();
-    var characterId = entry.characterId || worldBookDefaultCharacterId();
-    var roomId = entry.roomId || worldBookDefaultRoomId();
-    var characterOptions = (currentMode() === "room" ? (boot.roomMembers || []) : [boot.activeCharacter]).filter(Boolean);
-    if (!characterOptions.length && boot.activeCharacter) characterOptions = [boot.activeCharacter];
-    var charSelect = characterOptions.length
-      ? '<label>角色作用域对象<select name="characterId">' + characterOptions.map(function(ch){ return '<option value="' + attr(ch.id) + '"' + (String(characterId) === String(ch.id) ? ' selected' : '') + '>' + h(ch.name || ch.id) + '</option>'; }).join("") + '</select></label>'
-      : '<input type="hidden" name="characterId" value="' + attr(characterId) + '">';
-    return '<div class="two-col"><label>作用域<select name="scope"><option value="global"' + (scope === 'global' ? ' selected' : '') + '>全局</option><option value="character"' + (scope === 'character' ? ' selected' : '') + '>角色专属</option><option value="room"' + (scope === 'room' ? ' selected' : '') + (roomId ? '' : ' disabled') + '>房间专属</option></select></label><label>状态<select name="enabled"><option value="1"' + (entry.enabled !== false ? ' selected' : '') + '>启用</option><option value="0"' + (entry.enabled === false ? ' selected' : '') + '>停用</option></select></label></div>' +
-      '<input type="hidden" name="roomId" value="' + attr(roomId) + '">' + charSelect;
+  function renderLoadedWorldBooks() {
+    var ids = loadedWorldBookIds();
+    var books = ids.map(worldBookById).filter(Boolean);
+    if (!books.length) return '<div class="empty slim">当前' + (currentMode() === "room" ? "房间" : "聊天") + '还没有加载世界书。选择一本设定包后点击“加载”。</div>';
+    return '<div class="world-book-loaded-list">' + books.map(function(book){
+      return '<span class="world-book-loaded-pill">' + h(book.name || '未命名世界书') + '<button type="button" title="卸载" data-toggle-loaded-world-book="' + attr(book.id) + '">×</button></span>';
+    }).join("") + '</div>';
   }
-  function renderWorldBookList() {
-    var entries = currentWorldBookEntries();
-    if (!entries.length) return '<div class="empty slim">当前上下文暂无世界书条目。可以先创建全局、角色专属或房间专属设定。</div>';
+  function renderWorldBookBookList() {
+    var books = worldBookBooks();
+    var selectedId = selectedWorldBookId();
+    if (!books.length) return '<div class="empty slim">暂无世界书。先创建一本世界书，再在当前聊天或房间中加载使用。</div>';
+    return '<div class="world-book-book-list">' + books.map(function(book){
+      var selected = String(book.id) === String(selectedId);
+      var loaded = isWorldBookLoaded(book.id);
+      var disabled = book.enabled === false;
+      var entryCount = worldBookEntriesForBook(book.id).length;
+      var confirmDelete = ui.deleteWorldBookConfirmId === book.id;
+      return '<article class="world-book-book-card' + (selected ? ' active' : '') + (disabled ? ' disabled' : '') + '">' +
+        '<button type="button" class="world-book-book-main" data-select-world-book="' + attr(book.id) + '"><strong>' + h(book.name || '未命名世界书') + '</strong><span>' + h(entryCount) + ' 条设定' + (loaded ? ' · 当前已加载' : '') + '</span><small>' + h(book.description || '可作为当前聊天/房间的即插即用设定包。') + '</small></button>' +
+        '<div class="world-book-card-actions"><button type="button" class="small-btn" data-toggle-loaded-world-book="' + attr(book.id) + '">' + (loaded ? '卸载' : '加载') + '</button><button type="button" class="small-btn" data-edit-world-book-book="' + attr(book.id) + '">编辑书</button><button type="button" class="small-btn danger' + (confirmDelete ? ' confirm-delete' : '') + '" data-delete-world-book-book="' + attr(book.id) + '">' + (confirmDelete ? '确认删除' : '删除书') + '</button></div>' +
+        '</article>';
+    }).join("") + '</div>';
+  }
+  function renderWorldBookBookForm(book) {
+    book = book || {};
+    var editing = !!book.id;
+    return '<form class="modal-form world-book-book-form" data-world-book-book-form>' +
+      (editing ? '<input type="hidden" name="bookId" value="' + attr(book.id) + '">' : '') +
+      '<div class="two-col"><label>世界书名称<input name="name" maxlength="80" placeholder="例如：黑猫酒馆世界书、琉璃川·黑猫酒馆篇" value="' + attr(book.name || '') + '"></label><label>状态<select name="enabled"><option value="1"' + (book.enabled !== false ? ' selected' : '') + '>启用</option><option value="0"' + (book.enabled === false ? ' selected' : '') + '>停用</option></select></label></div>' +
+      '<label>说明<input name="description" maxlength="160" placeholder="这本世界书适合加载到哪些聊天/房间" value="' + attr(book.description || '') + '"></label>' +
+      '<div class="button-row"><button class="button primary">' + (editing ? '保存世界书' : '新增世界书') + '</button>' + (editing ? '<button type="button" class="button" data-cancel-world-book-book-edit>取消编辑</button>' : '') + '</div></form>';
+  }
+  function renderWorldBookList(bookId) {
+    var entries = worldBookEntriesForBook(bookId);
+    if (!bookId) return '<div class="empty slim">请先创建或选择一本世界书。</div>';
+    if (!entries.length) return '<div class="empty slim">这本世界书暂无条目。可以新增常驻设定或关键词触发设定。</div>';
     return '<div class="world-book-list">' + entries.map(function(entry){
       var disabled = entry.enabled === false;
       var confirmDelete = ui.deleteWorldBookConfirmId === entry.id;
       var keywords = (entry.keywords || []).length ? '<div class="world-book-tags">' + (entry.keywords || []).map(function(k){ return '<span>' + h(k) + '</span>'; }).join("") + '</div>' : '';
+      var modeLabel = entry.activationMode === 'always' ? '常驻' : '关键词';
       return '<article class="world-book-card' + (disabled ? ' disabled' : '') + '">' +
-        '<div class="world-book-card-head"><strong>' + h(entry.title || '未命名设定') + '</strong><span>' + h(worldBookScopeLabel(entry)) + ' · P' + h(entry.priority == null ? 100 : entry.priority) + '</span></div>' +
+        '<div class="world-book-card-head"><strong>' + h(entry.title || '未命名设定') + '</strong><span>' + h(modeLabel) + ' · P' + h(entry.priority == null ? 100 : entry.priority) + '</span></div>' +
         '<p>' + h(worldBookPreview(entry)) + '</p>' + keywords +
         '<div class="world-book-card-actions"><button type="button" class="small-btn" data-toggle-world-book-entry="' + attr(entry.id) + '">' + (disabled ? '启用' : '停用') + '</button><button type="button" class="small-btn" data-edit-world-book-entry="' + attr(entry.id) + '">编辑</button><button type="button" class="small-btn danger' + (confirmDelete ? ' confirm-delete' : '') + '" data-delete-world-book-entry="' + attr(entry.id) + '">' + (confirmDelete ? '确认删除' : '删除') + '</button></div>' +
         '</article>';
     }).join("") + '</div>';
   }
-  function renderWorldBookForm(entry) {
+  function renderWorldBookForm(entry, bookId) {
     entry = entry || {};
+    bookId = entry.bookId || bookId || selectedWorldBookId();
     var editing = !!entry.id;
     return '<form class="modal-form world-book-form" data-world-book-form>' +
       (editing ? '<input type="hidden" name="id" value="' + attr(entry.id) + '">' : '') +
-      '<label>标题<input name="title" maxlength="80" placeholder="例如：黑猫酒馆、王都禁令、月蚀仪式" value="' + attr(entry.title || '') + '"></label>' +
-      renderWorldBookScopeFields(entry) +
-      '<div class="two-col"><label>关键词<input name="keywords" placeholder="逗号或换行分隔" value="' + attr(worldBookKeywordsText(entry)) + '"></label><label>优先级<input name="priority" type="number" value="' + attr(entry.priority == null ? 100 : entry.priority) + '"></label></div>' +
-      '<label>设定内容<textarea name="content" placeholder="稳定背景信息，例如地点设定、组织规则、人物关系、道具秘密等。">' + h(entry.content || '') + '</textarea></label>' +
-      '<p class="field-note">P3.1 仅保存和管理世界书条目，暂不参与 prompt 注入；后续 P3.2/P3.3 再做关键词激活与注入。</p>' +
-      '<div class="button-row"><button class="button primary">' + (editing ? '保存条目' : '新增条目') + '</button>' + (editing ? '<button type="button" class="button" data-cancel-world-book-edit>取消编辑</button>' : '') + '</div></form>';
+      '<input type="hidden" name="bookId" value="' + attr(bookId) + '">' +
+      '<label>条目标题<input name="title" maxlength="80" placeholder="例如：地下室规则、她来到酒馆的原因" value="' + attr(entry.title || '') + '"></label>' +
+      '<div class="two-col"><label>触发方式<select name="activationMode"><option value="keyword"' + (entry.activationMode !== 'always' ? ' selected' : '') + '>关键词触发</option><option value="always"' + (entry.activationMode === 'always' ? ' selected' : '') + '>常驻加载</option></select></label><label>状态<select name="enabled"><option value="1"' + (entry.enabled !== false ? ' selected' : '') + '>启用</option><option value="0"' + (entry.enabled === false ? ' selected' : '') + '>停用</option></select></label></div>' +
+      '<div class="two-col"><label>关键词<input name="keywords" placeholder="逗号或换行分隔；常驻条目可留空" value="' + attr(worldBookKeywordsText(entry)) + '"></label><label>优先级<input name="priority" type="number" value="' + attr(entry.priority == null ? 100 : entry.priority) + '"></label></div>' +
+      '<label>设定内容<textarea name="content" placeholder="稳定背景信息，例如地点设定、组织规则、人物关系、DLC 剧情、道具秘密等。">' + h(entry.content || '') + '</textarea></label>' +
+      '<p class="field-note">世界书不会写入角色卡；当前阶段只保存、加载/卸载和管理条目，暂不注入 prompt。</p>' +
+      '<div class="button-row"><button class="button primary"' + (!bookId ? ' disabled' : '') + '>' + (editing ? '保存条目' : '新增条目') + '</button>' + (editing ? '<button type="button" class="button" data-cancel-world-book-edit>取消编辑</button>' : '') + '</div></form>';
   }
 
   function currentMessageTarget() {
@@ -929,11 +959,17 @@
         '<div class="button-row"><button type="button" class="button" data-close-modal' + (actBusy ? ' disabled' : '') + '>取消</button><button class="button primary" data-advance-act-submit' + (actBusy ? ' disabled' : '') + '>' + (actBusy ? '正在总结并开启…' : '总结旧剧情并开启下一幕') + '</button></div>' +
         '<span class="new-act-status" data-advance-act-status>' + actStatus + '</span></form>';
     } else if (modal.type === "world-book") {
+      var selectedBookId = selectedWorldBookId();
+      var selectedBook = worldBookById(selectedBookId);
       var editingEntry = modal.editId ? worldBookEntryById(modal.editId) : null;
+      var editingBook = modal.editBookId ? worldBookById(modal.editBookId) : null;
       title = "📖 世界书";
-      body = '<div class="world-book-modal"><p class="modal-note">世界书用于保存角色卡和故事概要之外的稳定背景信息。本阶段只做基础存储与管理，不注入 prompt。</p>' +
-        '<div class="context-summary-meter"><strong>当前上下文相关条目 ' + h(currentWorldBookEntries().length) + ' 条</strong><span>全库共 ' + h(boot.worldBookTotalCount || 0) + ' 条 · 当前筛选包含全局、当前角色/房间相关条目</span></div>' +
-        renderWorldBookList() + renderWorldBookForm(editingEntry || {}) + '</div>';
+      body = '<div class="world-book-modal"><p class="modal-note">世界书是当前聊天/房间可即插即用加载的设定包，也可以作为角色 DLC 剧情包；不会写入角色卡。</p>' +
+        '<div class="context-summary-meter"><strong>当前已加载 ' + h(loadedWorldBookIds().length) + ' 本世界书 · ' + h(loadedWorldBookEntries().length) + ' 条设定</strong><span>全库共 ' + h(worldBookBooks().length) + ' 本 / ' + h(boot.worldBookTotalCount || 0) + ' 条 · 后续只会从已加载世界书里做关键词激活</span></div>' +
+        '<section class="world-book-section"><div class="context-section-head"><strong>当前加载</strong><span>' + h(currentMode() === "room" ? "当前房间" : "当前聊天") + '</span></div>' + renderLoadedWorldBooks() + '</section>' +
+        '<section class="world-book-section"><div class="context-section-head"><strong>世界书库</strong><span>选择、加载或编辑设定包</span></div>' + renderWorldBookBookList() + renderWorldBookBookForm(editingBook || {}) + '</section>' +
+        '<section class="world-book-section"><div class="context-section-head"><strong>' + h(selectedBook && selectedBook.name || "世界书条目") + '</strong><span>' + h(selectedBook ? "当前选中设定包" : "请先选择世界书") + '</span></div>' + renderWorldBookList(selectedBookId) + renderWorldBookForm(editingEntry || {}, selectedBookId) + '</section>' +
+        '</div>';
     } else if (modal.type === "chat-history") {
       title = "🗂️ 聊天记录";
       if (currentMode() === "room") {
@@ -1586,29 +1622,56 @@
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-context-memory", fd)); ui.modal = null; await reload(); }); });
     })();
     ;(function(){
-      var f = app.querySelector("[data-world-book-form]");
-      if (f) f.addEventListener("submit", function(e){
+      var bookForm = app.querySelector("[data-world-book-book-form]");
+      if (bookForm) bookForm.addEventListener("submit", function(e){
         e.preventDefault();
         var fd = new FormData(e.currentTarget);
+        var selectedId = fd.get("bookId") || selectedWorldBookId();
+        run(async function(){
+          mergeActionState(await pageAction("save-world-book-book", fd));
+          await reload();
+          ui.deleteWorldBookConfirmId = "";
+          ui.modal = { type: "world-book", selectedBookId: selectedId || selectedWorldBookId() };
+          render();
+        });
+      });
+      var entryForm = app.querySelector("[data-world-book-form]");
+      if (entryForm) entryForm.addEventListener("submit", function(e){
+        e.preventDefault();
+        var fd = new FormData(e.currentTarget);
+        var selectedId = fd.get("bookId") || selectedWorldBookId();
         run(async function(){
           mergeActionState(await pageAction("save-world-book-entry", fd));
           ui.deleteWorldBookConfirmId = "";
           await reload();
-          ui.modal = { type: "world-book" };
+          ui.modal = { type: "world-book", selectedBookId: selectedId };
           render();
         });
       });
     })();
-    app.querySelectorAll("[data-edit-world-book-entry]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.deleteWorldBookConfirmId = ""; ui.modal = { type: "world-book", editId: btn.dataset.editWorldBookEntry }; render(); }); });
-    app.querySelectorAll("[data-toggle-world-book-entry]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("toggle-world-book-entry", { entryId: btn.dataset.toggleWorldBookEntry })); await reload(); ui.modal = { type: "world-book" }; render(); }); }); });
+    app.querySelectorAll("[data-select-world-book]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.deleteWorldBookConfirmId = ""; ui.modal = { type: "world-book", selectedBookId: btn.dataset.selectWorldBook }; render(); }); });
+    app.querySelectorAll("[data-toggle-loaded-world-book]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); var id = btn.dataset.toggleLoadedWorldBook; run(async function(){ mergeActionState(await pageAction("toggle-loaded-world-book", { bookId: id })); await reload(); ui.modal = { type: "world-book", selectedBookId: id }; render(); }); }); });
+    app.querySelectorAll("[data-edit-world-book-book]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); var id = btn.dataset.editWorldBookBook; ui.deleteWorldBookConfirmId = ""; ui.modal = { type: "world-book", selectedBookId: id, editBookId: id }; render(); }); });
+    app.querySelectorAll("[data-delete-world-book-book]").forEach(function(btn){ btn.addEventListener("click", function(e){
+      e.preventDefault();
+      var id = btn.dataset.deleteWorldBookBook;
+      if (ui.deleteWorldBookConfirmId !== id) { ui.deleteWorldBookConfirmId = id; ui.modal = Object.assign({}, ui.modal || { type: "world-book" }, { selectedBookId: id }); render(); return; }
+      run(async function(){ mergeActionState(await pageAction("delete-world-book-book", { bookId: id })); ui.deleteWorldBookConfirmId = ""; await reload(); ui.modal = { type: "world-book" }; render(); });
+    }); });
+    app.querySelectorAll("[data-edit-world-book-entry]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); var entry = worldBookEntryById(btn.dataset.editWorldBookEntry); ui.deleteWorldBookConfirmId = ""; ui.modal = { type: "world-book", selectedBookId: entry && entry.bookId || selectedWorldBookId(), editId: btn.dataset.editWorldBookEntry }; render(); }); });
+    app.querySelectorAll("[data-toggle-world-book-entry]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); var entry = worldBookEntryById(btn.dataset.toggleWorldBookEntry); var selectedId = entry && entry.bookId || selectedWorldBookId(); run(async function(){ mergeActionState(await pageAction("toggle-world-book-entry", { entryId: btn.dataset.toggleWorldBookEntry })); await reload(); ui.modal = { type: "world-book", selectedBookId: selectedId }; render(); }); }); });
     app.querySelectorAll("[data-delete-world-book-entry]").forEach(function(btn){ btn.addEventListener("click", function(e){
       e.preventDefault();
       var id = btn.dataset.deleteWorldBookEntry;
-      if (ui.deleteWorldBookConfirmId !== id) { ui.deleteWorldBookConfirmId = id; render(); return; }
-      run(async function(){ mergeActionState(await pageAction("delete-world-book-entry", { entryId: id })); ui.deleteWorldBookConfirmId = ""; await reload(); ui.modal = { type: "world-book" }; render(); });
+      var entry = worldBookEntryById(id);
+      var selectedId = entry && entry.bookId || selectedWorldBookId();
+      if (ui.deleteWorldBookConfirmId !== id) { ui.deleteWorldBookConfirmId = id; ui.modal = Object.assign({}, ui.modal || { type: "world-book" }, { selectedBookId: selectedId }); render(); return; }
+      run(async function(){ mergeActionState(await pageAction("delete-world-book-entry", { entryId: id })); ui.deleteWorldBookConfirmId = ""; await reload(); ui.modal = { type: "world-book", selectedBookId: selectedId }; render(); });
     }); });
     var cancelWorldBookEdit = app.querySelector("[data-cancel-world-book-edit]");
-    if (cancelWorldBookEdit) cancelWorldBookEdit.addEventListener("click", function(){ ui.modal = { type: "world-book" }; render(); });
+    if (cancelWorldBookEdit) cancelWorldBookEdit.addEventListener("click", function(){ ui.modal = { type: "world-book", selectedBookId: selectedWorldBookId() }; render(); });
+    var cancelWorldBookBookEdit = app.querySelector("[data-cancel-world-book-book-edit]");
+    if (cancelWorldBookBookEdit) cancelWorldBookBookEdit.addEventListener("click", function(){ ui.modal = { type: "world-book", selectedBookId: selectedWorldBookId() }; render(); });
     app.querySelectorAll("[data-select-room-chat]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("select-room-chat", { roomId: boot.activeRoom && boot.activeRoom.id || "", roomChatId: btn.dataset.selectRoomChat })); ui.modal = null; ui.tab = "rooms"; await reload(); }); }); });
     app.querySelectorAll("[data-select-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("select-chat", { chatId: btn.dataset.selectChatHistory })); ui.modal = null; ui.tab = "single"; await reload(); }); }); });
     app.querySelectorAll("[data-delete-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); run(async function(){ mergeActionState(await pageAction("delete-chat", { chatId: btn.dataset.deleteChatHistory })); await reload(); ui.modal = { type: "chat-history" }; render(); }); }); });
