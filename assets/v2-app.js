@@ -42,6 +42,8 @@
     charMenu: false,
     busy: false,
     error: "",
+    modelTestStatus: "idle",
+    modelTestMessage: "",
     editingMessageId: "",
     settingsPanel: "general",
     characterDetailOpen: false,
@@ -1012,7 +1014,7 @@
       body = '<form class="modal-form" data-save-settings>' +
         '<label>Base URL<input name="baseUrl" value="' + attr(s.baseUrl || '') + '"></label>' +
         '<label>API Key<input name="apiKey" type="password" value="" placeholder="已设置,留空则不改"></label>' +
-        '<div class="button-row"><button type="button" class="button" data-test-model>测试连接</button><span class="status-dot"></span><button type="button" class="button" data-refresh-models>刷新(' + h((s.availableModels || []).length || 0) + ')</button></div>' +
+        '<div class="button-row"><button type="button" class="button" data-test-model>测试连接</button><span class="status-dot ' + attr(ui.modelTestStatus || 'idle') + '" title="' + attr(ui.modelTestMessage || '尚未测试') + '"></span><button type="button" class="button" data-refresh-models>刷新(' + h((s.availableModels || []).length || 0) + ')</button></div>' +
         '<label>Model<select name="model">' + models + '</select></label>' +
         '<label>语言<select name="systemLanguage"><option value="zh-CN"' + (s.systemLanguage !== 'en' ? ' selected' : '') + '>中文</option><option value="en"' + (s.systemLanguage === 'en' ? ' selected' : '') + '>English</option></select></label>' +
         '<button class="button primary block">保存模型设置</button></form>';
@@ -1045,7 +1047,7 @@
       var ctxChar = currentContextCharacter();
       var charId = ctxChar && ctxChar.id || "";
       var summaryStatus = contextSummaryStatus();
-      title = "📖 故事概要 / 🧠 长效记忆";
+      title = "📖 故事概要";
       body = '<form class="modal-form context-memory-form" data-save-context-memory>' +
         '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">' +
         '<input type="hidden" name="roomId" value="' + attr(boot.activeRoom && boot.activeRoom.id || "") + '">' +
@@ -1055,8 +1057,6 @@
         '<input type="hidden" name="summarizedMessageCount" value="' + attr(summaryStatus.summarizedMessageCount) + '">' +
         '<p class="field-note">AI 生成只读取最近消息窗口之前、且尚未纳入概要的旧消息；生成后会先填入文本框，保存时同步记录本次生成覆盖到的消息边界。</p>' +
         '<div class="context-summary-tools"><button type="button" class="button primary" data-summarize-context>AI 生成概要 / 更新概要</button><span class="context-summary-status" data-context-summary-status></span></div></section>' +
-        '<section class="context-memory-section"><div class="context-section-head"><strong>🧠 全局长效记忆</strong><span>全局设置 · 所有聊天共用</span></div>' +
-        '<label>固定世界观 / 长期规则<textarea name="globalMemory" placeholder="保存到全局设置，用于固定宏观设定、世界观、长期规则。">' + h(ms.globalMemory || "") + '</textarea></label></section>' +
         '<input type="hidden" name="characterId" value="' + attr(charId) + '">' +
         '<section class="context-memory-section"><div class="context-section-head"><strong>👤 角色专属记忆</strong><span>当前上下文 · 只给对应角色</span></div>' +
         (charId ? '<label>当前角色关系 / 好感度 / 核心共同经历' + (ctxChar && ctxChar.name ? '<span class="field-hint">' + h(ctxChar.name) + '</span>' : '') + '<textarea name="characterMemory" placeholder="保存到当前聊天/房间，只注入给该角色。">' + h(currentCharacterMemory()) + '</textarea></label>' : '<div class="empty slim">选择单聊角色或房间发言人后，可以补充角色专属记忆。</div>') +
@@ -1265,7 +1265,8 @@
       var data = await pageAction("send-room-message", { roomId: activeRoomId(), message: text, messageKind: ui.inputMode === "narration" ? "narration" : "character" });
       ui.roomDraft = "";
       mergeActionState(data); render(); scrollDown(true);
-      await runRoomReplyPlan(false, {});
+      var speaker = roomCurrentSpeaker() || roomSpeakableMembers()[0] || null;
+      await runRoomReplyPlan(false, speaker && speaker.id ? { targetSpeakerId: speaker.id } : {});
     });
   }
   function roomReplyPlan(extra) {
@@ -1955,7 +1956,25 @@
     })();
     ;(function(){
       var btn = app.querySelector("[data-test-model]");
-      if (btn) btn.addEventListener("click", function(e){ var f = e.currentTarget.closest("form"); if (!f) return; var fd = new FormData(f); run(async function(){ await pageAction("test-model", fd); }); });
+      if (btn) btn.addEventListener("click", function(e){
+        var f = e.currentTarget.closest("form");
+        if (!f) return;
+        var fd = new FormData(f);
+        run(async function(){
+          ui.modelTestStatus = "testing";
+          ui.modelTestMessage = "正在测试连接…";
+          render();
+          try {
+            var data = await pageAction("test-model", fd);
+            ui.modelTestStatus = "ok";
+            ui.modelTestMessage = (data && data.actionData && data.actionData.message) || "连接成功。";
+          } catch (error) {
+            ui.modelTestStatus = "fail";
+            ui.modelTestMessage = error && (error.message || String(error)) || "连接失败。";
+          }
+          render();
+        });
+      });
     })();
     ;(function(){
       var btn = app.querySelector("[data-refresh-models]");

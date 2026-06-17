@@ -168,15 +168,6 @@ export async function handleSettingsAction(action, body, ctx = {}) {
     const storySummary = field(body, "storySummary");
     const characterId = String(field(body, "characterId") || "").trim();
     const characterMemory = field(body, "characterMemory");
-
-    await writeSettings({
-      ...existing,
-      globalMemory: field(body, "globalMemory"),
-      // Keep old global fields for backward compatibility, but do not update
-      // storySummary / characterMemories here. Those belong to the active chat/room.
-      availableModels: existing.availableModels || []
-    }, ctx);
-
     const session = resolveContextActionSession(body, state);
     if (!session?.type || !session.id) throw new Error("当前会话不存在，无法保存上下文概要。");
 

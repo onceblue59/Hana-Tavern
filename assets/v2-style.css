@@ -374,9 +374,13 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
 .modal-head h2 { margin: 0; font-size: 22px; }
 .modal-close { width: 42px; height: 42px; padding: 0; font-size: 30px; color: var(--text); }
+.modal-card-model .modal-close { width: 28px; height: 28px; min-height: 28px; font-size: 20px; line-height: 1; }
 .modal-form { display: grid; gap: 16px; }
 .modal-form textarea { min-height: 150px; }
-.status-dot { width: 18px; height: 18px; border-radius: 50%; background: #6f6a83; display: inline-block; }
+.status-dot { width: 9px; height: 9px; border-radius: 50%; background: #6f6a83; display: inline-block; box-shadow: 0 0 0 2px rgba(255,255,255,.04); }
+.status-dot.testing { background: #b7a4ff; box-shadow: 0 0 0 3px rgba(var(--accent-rgb),.16); }
+.status-dot.ok { background: #30d158; box-shadow: 0 0 0 3px rgba(48,209,88,.16); }
+.status-dot.fail { background: #ff453a; box-shadow: 0 0 0 3px rgba(255,69,58,.16); }
 .room-check-list { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 9px; background: #11111c; padding: 14px; max-height: 310px; overflow: auto; }
 .room-check { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 12px; font-size: 18px; color: var(--text); }
 .room-check input { width: auto; }

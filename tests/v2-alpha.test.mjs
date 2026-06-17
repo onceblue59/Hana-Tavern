@@ -277,9 +277,9 @@ async function text(res) {
 {
   const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
   const css = await fs.readFile(path.join(pluginDir, "assets", "v2-style.css"), "utf8");
-  assert.ok(js.includes('title = "📖 故事概要 / 🧠 长效记忆"'), "context memory title separates summary and long-term memory");
+  assert.ok(js.includes('title = "📖 故事概要"'), "context memory title keeps only scoped story summary");
   assert.ok(js.includes('context-memory-section story-summary-section'), "context memory modal groups story summary separately");
-  assert.ok(js.includes("🧠 全局长效记忆"), "context memory modal has a global memory section");
+  assert.ok(!js.includes("🧠 全局长效记忆"), "context memory modal does not expose global long-term memory");
   assert.ok(js.includes("👤 角色专属记忆"), "context memory modal has a character memory section");
   assert.ok(js.includes("function contextActStatus()"), "new-act modal has a scoped status helper");
   assert.ok(js.includes("未纳入概要的消息合并进故事概要"), "new-act modal explains what will be summarized");
@@ -337,7 +337,7 @@ async function text(res) {
   assert.ok(js.includes("function roomReplyPlan(extra)"), "room reply plan exists");
   assert.ok(js.includes("return speakers.map(function(member){ return { targetSpeakerId: member.id }; });"), "free mode targets every unmuted member once");
   assert.ok(js.includes("return speakers.map(function(){ return {}; });"), "round_robin mode runs one generation per unmuted member");
-  assert.ok(js.includes("await runRoomReplyPlan(false, {});"), "room composer runs the full room reply plan after user send");
+  assert.ok(js.includes("await runRoomReplyPlan(false, speaker && speaker.id ? { targetSpeakerId: speaker.id } : {});"), "room composer targets one visible speaker after user send");
   assert.ok(js.includes("function roomGenerationLock()"), "room generation lock helper exists");
   assert.ok(js.includes("beginRoomGeneration(roomId, requestId"), "room generation starts an explicit UI lock");
   assert.ok(js.includes("clearRoomGeneration(roomId, requestId)"), "room generation clears UI lock by room/request");

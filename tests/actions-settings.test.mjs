@@ -133,7 +133,6 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
   await handleAction({
     action: "save-context-memory",
     storySummary: "当前聊天专属概要",
-    globalMemory: "全局世界规则",
     characterId: character.id,
     characterMemory: "当前聊天中的角色关系"
   }, ctx);
@@ -142,7 +141,7 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
   const settings = await readSettings(ctx);
   assert.equal(savedChat.contextMemory.storySummary, "当前聊天专属概要");
   assert.equal(savedChat.contextMemory.characterMemories[character.id], "当前聊天中的角色关系");
-  assert.equal(settings.globalMemory, "全局世界规则");
+  assert.equal(settings.globalMemory, "", "global long-term memory should no longer be updated from context UI");
   assert.equal(settings.storySummary, "", "story summary should not be stored globally");
 
   console.log("  save-context-memory scopes summary to active chat: ok");
