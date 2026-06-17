@@ -308,7 +308,7 @@
     var headline = status.canSummarize
       ? "有 " + status.updateMessageCount + " 条旧消息可更新进故事概要"
       : "暂无可更新的旧消息";
-    return '<div class="context-summary-meter' + (status.canSummarize ? ' can-update' : '') + '">' +
+    return '<div class="context-summary-meter' + (status.canSummarize ? ' can-update' : '') + '" data-context-summary-meter>' +
       '<strong>' + h(headline) + '</strong>' +
       '<span>已纳入概要 ' + h(status.summarizedMessageCount) + ' 条 · 当前消息 ' + h(status.totalMessages) + ' 条 · 最近窗口保留 ' + h(status.recentMessageLimit) + ' 条</span>' +
       '</div>';
@@ -1491,7 +1491,11 @@
             var target = f.querySelector('textarea[name="storySummary"]');
             if (target && typeof payload.storySummary === "string") target.value = payload.storySummary;
             var boundary = f.querySelector('input[name="summarizedMessageCount"]');
+            var payloadStatus = payload.summaryStatus || null;
             if (boundary && typeof payload.splitIndex === "number") boundary.value = String(payload.splitIndex);
+            if (boundary && payloadStatus && typeof payloadStatus.summarizedMessageCount === "number") boundary.value = String(payloadStatus.summarizedMessageCount);
+            var meter = f.querySelector('[data-context-summary-meter]');
+            if (meter && payloadStatus) meter.outerHTML = contextSummaryStatusMarkup(payloadStatus);
             if (status) status.textContent = payload.skipped ? (payload.reason || "没有需要压缩的旧消息。") : "已填入概要，可继续手动微调后保存。";
           } finally {
             summarizeBtn.textContent = originalText;

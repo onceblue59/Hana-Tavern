@@ -257,6 +257,9 @@ async function text(res) {
   const handlerBlock = js.slice(handlerStart, handlerEnd);
   assert.ok(handlerBlock.includes('input[name="summarizedMessageCount"]'), "summarize-context handler finds the boundary field");
   assert.ok(handlerBlock.includes('payload.splitIndex'), "summarize-context handler stores returned splitIndex before save");
+  assert.ok(js.includes('data-context-summary-meter'), "context memory modal exposes a replaceable summary meter");
+  assert.ok(handlerBlock.includes('payload.summaryStatus'), "summarize-context handler reads returned summary status");
+  assert.ok(handlerBlock.includes("contextSummaryStatusMarkup(payloadStatus)"), "summarize-context handler refreshes the status meter after generation");
   console.log("  context summary boundary handoff guard: ok");
 }
 

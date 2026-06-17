@@ -218,6 +218,8 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
   assert.equal(result.data.storySummary, "已有概要");
   assert.equal(result.data.skipped, true);
   assert.ok(result.data.reason.includes("最近消息窗口"));
+  assert.equal(result.data.summaryStatus.canSummarize, false);
+  assert.equal(result.data.summaryStatus.totalMessages, 2);
 
   console.log("  summarize-context skips when no old messages: ok");
 }
@@ -266,6 +268,9 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
     const result = await handleAction({ action: "summarize-context", chatId: chat.id, ajax: "1" }, ctx);
     assert.equal(result?.type, "ajax-ok");
     assert.equal(result.data.storySummary, "新概要：用户发现带血钥匙，角色答应保密。");
+    assert.equal(result.data.summaryStatus.summarizedMessageCount, 3);
+    assert.equal(result.data.summaryStatus.updateMessageCount, 0);
+    assert.equal(result.data.summaryStatus.canSummarize, false);
   });
 
   const savedChat = await getChat(chat.id, ctx);
@@ -318,6 +323,8 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
     assert.equal(result.data.storySummary, "新概要：只合并新增旧消息。");
     assert.equal(result.data.startIndex, 2);
     assert.equal(result.data.splitIndex, 3);
+    assert.equal(result.data.summaryStatus.summarizedMessageCount, 3);
+    assert.equal(result.data.summaryStatus.updateMessageCount, 0);
   });
 
   console.log("  summarize-context single chat skips already summarized messages: ok");
@@ -397,6 +404,9 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
     const result = await handleAction({ action: "summarize-context", ajax: "1" }, ctx);
     assert.equal(result?.type, "ajax-ok");
     assert.equal(result.data.storySummary, "房间概要：琉璃川在酒馆暗中藏起信件。");
+    assert.equal(result.data.summaryStatus.summarizedMessageCount, 1);
+    assert.equal(result.data.summaryStatus.updateMessageCount, 0);
+    assert.equal(result.data.summaryStatus.canSummarize, false);
   });
 
   const savedRoom = await getRoom(room.id, ctx);
@@ -446,6 +456,8 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
     assert.equal(result.data.storySummary, "房间新概要：只合并新增旧消息。");
     assert.equal(result.data.startIndex, 1);
     assert.equal(result.data.splitIndex, 3);
+    assert.equal(result.data.summaryStatus.summarizedMessageCount, 3);
+    assert.equal(result.data.summaryStatus.updateMessageCount, 0);
   });
 
   console.log("  summarize-context room skips already summarized messages: ok");
