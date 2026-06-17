@@ -31,6 +31,7 @@ export const actions = new Set([
   "add-room-member",
   "remove-room-member",
   "new-room-chat",
+  "select-room-chat",
   "import-room-messages"
 ]);
 
@@ -84,6 +85,61 @@ function nextActiveMemberId(room, currentId, memberIdsOverride) {
 function cleanMutedMemberIds(room = {}, memberIdsOverride) {
   const memberIds = new Set((memberIdsOverride || room.memberIds || []).map(String));
   return [...new Set((room.mutedMemberIds || []).map(String).filter((id) => memberIds.has(id)))];
+}
+
+
+function roomChatSessions(room = {}) {
+  return (Array.isArray(room.chatSessions) ? room.chatSessions : [])
+    .filter((session) => session && session.id);
+}
+
+function roomChatHasContent(room = {}) {
+  const messages = Array.isArray(room.messages) ? room.messages : [];
+  const memory = room.contextMemory || {};
+  return messages.length > 0 ||
+    !!String(memory.storySummary || "").trim() ||
+    !!Object.keys(memory.characterMemories || {}).length;
+}
+
+function roomChatPreview(messages = []) {
+  const last = Array.isArray(messages) && messages.length ? messages[messages.length - 1] : null;
+  if (!last?.content) return "";
+  const text = String(last.content).replace(/\s+/g, " ").trim();
+  return text.length > 80 ? `${text.slice(0, 80)}...` : text;
+}
+
+function defaultRoomChatTitle(room = {}, messages = []) {
+  const firstTime = messages.find((message) => message?.createdAt)?.createdAt;
+  const label = String(firstTime || room.updatedAt || nowIso()).replace("T", " ").slice(0, 16);
+  return `房间聊天 ${label}`;
+}
+
+function buildRoomChatSession(room = {}, options = {}) {
+  const messages = Array.isArray(room.messages) ? room.messages : [];
+  const now = nowIso();
+  return {
+    id: options.id || createId("room-chat"),
+    title: String(options.title || defaultRoomChatTitle(room, messages)).trim() || "房间聊天",
+    messages,
+    contextMemory: room.contextMemory || {},
+    mode: room.mode || "free",
+    currentSpeakerId: room.currentSpeakerId || room.activeSpeakerId || "",
+    nextSpeakerId: room.nextSpeakerId || "",
+    messageCount: messages.length,
+    lastMessagePreview: roomChatPreview(messages),
+    createdAt: messages.find((message) => message?.createdAt)?.createdAt || room.createdAt || now,
+    updatedAt: room.updatedAt || now
+  };
+}
+
+function roomWithCurrentChatArchived(room = {}, options = {}) {
+  const sessions = roomChatSessions(room);
+  if (!roomChatHasContent(room)) return { room: { ...room, chatSessions: sessions }, archived: null };
+  const archived = buildRoomChatSession(room, options);
+  return {
+    room: { ...room, chatSessions: [archived, ...sessions] },
+    archived
+  };
 }
 
 function normalizeImportedRoomMessages(messages = [], members = [], settings = {}) {
@@ -620,14 +676,22 @@ export async function handleRoomAction(action, body, ctx = {}) {
   }
 
 
-  // ── new-room-chat: keep room/members, clear current room messages ──
+  // ── new-room-chat: keep room/members, archive current window, then clear active messages ──
   if (action === "new-room-chat") {
     const state = await readState(ctx);
     const roomId = field(body, "roomId") || state.activeRoomId;
     if (!roomId) throw new Error("参数不完整：roomId。");
     const room = await getRoom(roomId, ctx);
     if (!room) throw new Error("房间不存在。");
-    const updated = await writeRoom({ ...room, messages: [], contextMemory: {} }, ctx);
+
+    const archived = roomWithCurrentChatArchived(room);
+    const updated = await writeRoom({
+      ...archived.room,
+      messages: [],
+      contextMemory: {},
+      currentSpeakerId: room.currentSpeakerId || room.activeSpeakerId || room.memberIds?.[0] || "",
+      nextSpeakerId: room.nextSpeakerId || ""
+    }, ctx);
     const nextState = { ...state, ...setSessionUpdate({ type: "room", id: updated.id }) };
     await writeState(nextState, ctx);
     const isAjax = field(body, "ajax") === "1";
@@ -638,6 +702,7 @@ export async function handleRoomAction(action, body, ctx = {}) {
         type: "ajax-ok",
         data: {
           room: updated,
+          archivedRoomChat: archived.archived,
           activeRoomId: updated.id,
           chatId: null,
           activeChatId: null,
@@ -645,7 +710,77 @@ export async function handleRoomAction(action, body, ctx = {}) {
         }
       };
     }
-    return { type: "ok", text: "已开启新的房间聊天。" };
+    return { type: "ok", text: archived.archived ? "已归档当前房间聊天，并开启新的房间聊天。" : "已开启新的房间聊天。" };
+  }
+
+  // ── select-room-chat: restore an archived room chat window into the active room ──
+  if (action === "select-room-chat") {
+    const state = await readState(ctx);
+    const roomId = field(body, "roomId") || state.activeRoomId;
+    const roomChatId = field(body, "roomChatId") || field(body, "sessionId");
+    if (!roomId) throw new Error("参数不完整：roomId。");
+    if (!roomChatId) throw new Error("参数不完整：roomChatId。");
+
+    const room = await getRoom(roomId, ctx);
+    if (!room) throw new Error("房间不存在。");
+
+    if (roomChatId === "__current") {
+      const nextState = { ...state, ...setSessionUpdate({ type: "room", id: room.id }) };
+      await writeState(nextState, ctx);
+      const isAjax = field(body, "ajax") === "1";
+      if (isAjax) {
+        const settings = await readSettings(ctx);
+        const members = await getRoomMembers(room, ctx);
+        return {
+          type: "ajax-ok",
+          data: {
+            room,
+            activeRoomId: room.id,
+            chatId: null,
+            activeChatId: null,
+            renderContext: renderContextForRoom(room, members, settings, nextState)
+          }
+        };
+      }
+      return { type: "ok", text: "已停留在当前房间聊天。" };
+    }
+
+    const sessions = roomChatSessions(room);
+    const target = sessions.find((session) => String(session.id) === String(roomChatId));
+    if (!target) throw new Error("房间聊天记录不存在。");
+
+    const remainingSessions = sessions.filter((session) => String(session.id) !== String(roomChatId));
+    const currentSession = roomChatHasContent(room) ? buildRoomChatSession(room) : null;
+    const nextSessions = currentSession ? [currentSession, ...remainingSessions] : remainingSessions;
+    const updated = await writeRoom({
+      ...room,
+      messages: Array.isArray(target.messages) ? target.messages : [],
+      contextMemory: target.contextMemory || {},
+      mode: target.mode || room.mode || "free",
+      currentSpeakerId: target.currentSpeakerId || room.currentSpeakerId || room.activeSpeakerId || room.memberIds?.[0] || "",
+      nextSpeakerId: target.nextSpeakerId || "",
+      chatSessions: nextSessions
+    }, ctx);
+    const nextState = { ...state, ...setSessionUpdate({ type: "room", id: updated.id }) };
+    await writeState(nextState, ctx);
+
+    const isAjax = field(body, "ajax") === "1";
+    if (isAjax) {
+      const settings = await readSettings(ctx);
+      const members = await getRoomMembers(updated, ctx);
+      return {
+        type: "ajax-ok",
+        data: {
+          room: updated,
+          activeRoomId: updated.id,
+          selectedRoomChatId: roomChatId,
+          chatId: null,
+          activeChatId: null,
+          renderContext: renderContextForRoom(updated, members, settings, nextState)
+        }
+      };
+    }
+    return { type: "ok", text: "已切换房间聊天记录。" };
   }
 
   // ── import-room-messages ──

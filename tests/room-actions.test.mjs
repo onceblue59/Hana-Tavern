@@ -647,6 +647,59 @@ async function testRRFullRotation() {
   console.log("  generate-room-reply round_robin full rotation A→B→C→A: ok");
 }
 
+
+// ── Room chat history windows ──
+
+async function testNewRoomChatArchivesCurrentMessages() {
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const { room } = await setupRoom(ctx);
+
+  await handleAction({ action: "send-room-message", message: "第一幕旧房间消息", ajax: "1" }, ctx);
+  const before = await getRoom(room.id, ctx);
+  await writeRoom({
+    ...before,
+    contextMemory: { storySummary: "第一幕概要" }
+  }, ctx);
+
+  const result = await handleAction({ action: "new-room-chat", roomId: room.id, ajax: "1" }, ctx);
+  assert.equal(result.type, "ajax-ok");
+  assert.ok(result.data.archivedRoomChat, "new-room-chat returns archived room chat");
+
+  const updated = await getRoom(room.id, ctx);
+  assert.equal(updated.messages.length, 0, "active room window starts empty");
+  assert.equal(updated.contextMemory.storySummary, undefined, "active context memory is reset");
+  assert.equal(updated.chatSessions.length, 1, "previous room window is archived");
+  assert.equal(updated.chatSessions[0].messages[0].content, "第一幕旧房间消息");
+  assert.equal(updated.chatSessions[0].contextMemory.storySummary, "第一幕概要");
+  console.log("  new-room-chat archives current room messages: ok");
+}
+
+async function testSelectRoomChatRestoresArchivedWindow() {
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const { room } = await setupRoom(ctx);
+
+  await handleAction({ action: "send-room-message", message: "第一幕旧房间消息", ajax: "1" }, ctx);
+  await handleAction({ action: "new-room-chat", roomId: room.id, ajax: "1" }, ctx);
+  await handleAction({ action: "send-room-message", message: "第二幕当前房间消息", ajax: "1" }, ctx);
+
+  const withArchive = await getRoom(room.id, ctx);
+  const archivedId = withArchive.chatSessions[0].id;
+  const result = await handleAction({ action: "select-room-chat", roomId: room.id, roomChatId: archivedId, ajax: "1" }, ctx);
+  assert.equal(result.type, "ajax-ok");
+
+  const restored = await getRoom(room.id, ctx);
+  assert.equal(restored.messages.length, 1);
+  assert.equal(restored.messages[0].content, "第一幕旧房间消息");
+  assert.equal(restored.chatSessions.length, 1, "current window is archived before restoring old one");
+  assert.equal(restored.chatSessions[0].messages[0].content, "第二幕当前房间消息");
+  const state = await readState(ctx);
+  assert.equal(state.currentSession.type, "room");
+  assert.equal(state.activeRoomId, room.id);
+  console.log("  select-room-chat restores archived room window: ok");
+}
+
 // ── Member management tests ──
 
 async function testAddMemberAppendsToMemberIds() {
@@ -1024,6 +1077,9 @@ const tests = [
   testRRFailureNoAdvance,
   testRRSingleMemberRoom,
   testRRFullRotation,
+  // ── Room chat history windows ──
+  testNewRoomChatArchivesCurrentMessages,
+  testSelectRoomChatRestoresArchivedWindow,
   // ── Member management ──
   testAddMemberAppendsToMemberIds,
   testAddMemberRejectsNonexistentCharacter,

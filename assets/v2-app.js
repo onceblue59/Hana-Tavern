@@ -232,6 +232,16 @@
     var last = messages.length ? messages[messages.length - 1] : null;
     return last && last.content ? String(last.content).replace(/\s+/g, " ").slice(0, 80) : "开场记录";
   }
+  function roomChatSessions(room) {
+    return Array.isArray(room && room.chatSessions) ? room.chatSessions : [];
+  }
+  function roomChatTitle(session, fallback) {
+    return (session && (session.title || session.name)) || fallback || "房间聊天";
+  }
+  function roomChatPreview(session) {
+    if (session && session.lastMessagePreview) return String(session.lastMessagePreview);
+    return chatPreview(session || {});
+  }
   function shortDate(value) {
     if (!value) return "";
     try { return new Date(value).toLocaleString("zh-CN", { hour12: false }); } catch (_) { return String(value); }
@@ -728,12 +738,22 @@
       body = '<form class="modal-form new-act-form" data-advance-act>' +
         '<p class="modal-note">系统会先把' + h(scopeText) + '现有消息合并进故事概要，然后在聊天区插入一条居中的篇章分割线。完整历史仍然保留，但分割线之前的消息不再作为最近消息窗口进入后续 prompt。</p>' +
         '<label>上一幕标题 / 分割线文字<input name="actTitle" maxlength="80" placeholder="例如：第一幕：酒馆风波"></label>' +
-        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">总结旧剧情并开启下一幕</button></div></form>';
+        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary" data-advance-act-submit>总结旧剧情并开启下一幕</button></div>' +
+        '<span class="new-act-status" data-advance-act-status></span></form>';
     } else if (modal.type === "chat-history") {
       title = "🗂️ 聊天记录";
       if (currentMode() === "room") {
         var room = boot.activeRoom;
-        body = room ? '<div class="chat-history-modal room-history-modal"><div class="history-list"><label class="history-row active"><input type="checkbox" data-history-room-check checked><div><strong>' + h(roomTitle(room)) + '</strong><span>' + h(shortDate(room.updatedAt)) + '</span><small>' + h(chatPreview(room)) + '</small></div></label></div><div class="history-footer"><button type="button" class="button" data-export-room-history>导出当前房间记录</button><button type="button" class="button danger" data-new-room-chat>清空并新建</button><button type="button" class="button" data-import-room-history>导入</button><input type="file" hidden accept=".json,application/json,text/json" data-room-history-import-input></div></div>' : '<div class="empty slim">请先选择房间。</div>';
+        if (room) {
+          var roomSessions = roomChatSessions(room);
+          var currentRow = '<label class="history-row active"><input type="radio" name="roomChatHistory" checked><div class="history-main"><strong>当前窗口 · ' + h(roomTitle(room)) + '</strong><span>' + h(shortDate(room.updatedAt)) + '</span><small>' + h(chatPreview(room)) + '</small></div></label>';
+          var sessionRows = roomSessions.map(function(session){
+            return '<label class="history-row"><input type="radio" name="roomChatHistory" value="' + attr(session.id) + '"><button type="button" class="history-main" data-select-room-chat="' + attr(session.id) + '"><strong>' + h(roomChatTitle(session)) + '</strong><span>' + h(shortDate(session.updatedAt || session.createdAt)) + ' · ' + h(session.messageCount || ((session.messages || []).length)) + ' 条</span><small>' + h(roomChatPreview(session)) + '</small></button></label>';
+          }).join("");
+          body = '<div class="chat-history-modal room-history-modal"><div class="history-list">' + currentRow + (sessionRows || '<div class="empty slim">暂无归档的旧房间聊天。</div>') + '</div><div class="history-footer"><button type="button" class="button" data-export-room-history>导出当前房间记录</button><button type="button" class="button danger" data-new-room-chat>新建房间聊天</button><button type="button" class="button" data-import-room-history>导入</button><input type="file" hidden accept=".json,application/json,text/json" data-room-history-import-input></div></div>';
+        } else {
+          body = '<div class="empty slim">请先选择房间。</div>';
+        }
       } else {
         var chats = boot.chats || [];
         var rows = chats.map(function(chat){ var active = boot.activeChat && boot.activeChat.id === chat.id; return '<label class="history-row' + (active ? ' active' : '') + '"><input type="checkbox" data-history-chat-check value="' + attr(chat.id) + '"><button type="button" class="history-main" data-select-chat-history="' + attr(chat.id) + '"><strong>' + h(chat.title || "未命名聊天") + '</strong><span>' + h(shortDate(chat.updatedAt || chat.createdAt)) + '</span><small>' + h(chatPreview(chat)) + '</small></button><button type="button" class="history-delete" data-delete-chat-history="' + attr(chat.id) + '">×</button></label>'; }).join("") || '<div class="empty slim">暂无聊天记录。</div>';
@@ -1204,11 +1224,22 @@
       var f = app.querySelector("[data-advance-act]");
       if (f) f.addEventListener("submit", function(e){
         e.preventDefault();
+        if (ui.busy) return;
         var fd = new FormData(e.currentTarget);
+        var submit = f.querySelector("[data-advance-act-submit]");
+        var status = f.querySelector("[data-advance-act-status]");
+        var originalText = submit ? submit.textContent : "";
+        if (submit) submit.textContent = "正在总结并开启…";
+        if (status) status.textContent = "正在压缩上一幕并写入篇章分割线，请等待结果返回。";
         run(async function(){
-          mergeActionState(await pageAction("advance-act", fd));
-          ui.modal = null;
-          await reload();
+          try {
+            mergeActionState(await pageAction("advance-act", fd));
+            ui.modal = null;
+            await reload();
+            scrollDown(true);
+          } finally {
+            if (submit) submit.textContent = originalText;
+          }
         });
       });
     })();
@@ -1240,6 +1271,7 @@
       });
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-context-memory", fd)); ui.modal = null; await reload(); }); });
     })();
+    app.querySelectorAll("[data-select-room-chat]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("select-room-chat", { roomId: boot.activeRoom && boot.activeRoom.id || "", roomChatId: btn.dataset.selectRoomChat })); ui.modal = null; ui.tab = "rooms"; await reload(); }); }); });
     app.querySelectorAll("[data-select-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); run(async function(){ mergeActionState(await pageAction("select-chat", { chatId: btn.dataset.selectChatHistory })); ui.modal = null; ui.tab = "single"; await reload(); }); }); });
     app.querySelectorAll("[data-delete-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); run(async function(){ mergeActionState(await pageAction("delete-chat", { chatId: btn.dataset.deleteChatHistory })); await reload(); ui.modal = { type: "chat-history" }; render(); }); }); });
     ;(function(){
