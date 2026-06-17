@@ -269,6 +269,50 @@
     if (currentMode() === "room") return (boot.activeRoom && boot.activeRoom.contextMemory) || {};
     return (boot.activeChat && boot.activeChat.contextMemory) || {};
   }
+  function currentContextMessages() {
+    var source = currentMode() === "room" ? boot.activeRoom : boot.activeChat;
+    return Array.isArray(source && source.messages) ? source.messages : [];
+  }
+  function contextRecentMessageLimit() {
+    var raw = Number((boot.settings || {}).recentMessageLimit);
+    if (!Number.isFinite(raw) || raw <= 0) return 20;
+    return Math.max(4, Math.min(80, Math.floor(raw)));
+  }
+  function isSummaryCandidateMessage(message) {
+    return !!message && !!message.content && !message.error && (message.role === "user" || message.role === "assistant");
+  }
+  function contextSummaryStatus() {
+    var messages = currentContextMessages();
+    var memory = currentContextMemory();
+    var recentLimit = contextRecentMessageLimit();
+    var totalMessages = messages.length;
+    var splitIndex = Math.max(0, totalMessages - recentLimit);
+    var summarizedMessageCount = Math.max(0, Math.min(Math.floor(Number(memory.summarizedMessageCount) || 0), splitIndex));
+    var candidateMessages = messages.slice(summarizedMessageCount, splitIndex).filter(isSummaryCandidateMessage);
+    return {
+      totalMessages: totalMessages,
+      recentMessageLimit: recentLimit,
+      summarizedMessageCount: summarizedMessageCount,
+      splitIndex: splitIndex,
+      unsummarizedOldCount: Math.max(0, splitIndex - summarizedMessageCount),
+      updateMessageCount: candidateMessages.length,
+      canSummarize: candidateMessages.length > 0
+    };
+  }
+  function summaryEntryLabel() {
+    var status = contextSummaryStatus();
+    return "📖 故事概要 / 长效记忆" + (status.canSummarize ? " · 可更新" : "");
+  }
+  function contextSummaryStatusMarkup(status) {
+    status = status || contextSummaryStatus();
+    var headline = status.canSummarize
+      ? "有 " + status.updateMessageCount + " 条旧消息可更新进故事概要"
+      : "暂无可更新的旧消息";
+    return '<div class="context-summary-meter' + (status.canSummarize ? ' can-update' : '') + '">' +
+      '<strong>' + h(headline) + '</strong>' +
+      '<span>已纳入概要 ' + h(status.summarizedMessageCount) + ' 条 · 当前消息 ' + h(status.totalMessages) + ' 条 · 最近窗口保留 ' + h(status.recentMessageLimit) + ' 条</span>' +
+      '</div>';
+  }
   function currentContextCharacter() {
     if (currentMode() === "room") {
       var speaker = roomCurrentSpeaker && roomCurrentSpeaker();
@@ -431,7 +475,7 @@
     var popup = ui.composerMenuOpen ? '<div class="composer-popup">' +
       '<div class="composer-popup-section"><strong>输入模式</strong>' + modeButtons + '<p>' + (ui.inputMode === "narration" ? '旁白会作为居中叙述写入上下文，不显示为气泡。' : '角色模式保持当前紫色输入框，按普通发言发送。') + '</p></div>' +
       '<div class="composer-popup-section"><strong>功能模块</strong>' +
-        '<button type="button" data-open-context-memory>📖 故事概要 / 长效记忆</button>' +
+        '<button type="button" data-open-context-memory>' + h(summaryEntryLabel()) + '</button>' +
         '<button type="button" data-open-new-act>时光流转 / 新篇章</button>' +
         '<button type="button" data-open-chat-history>聊天记录</button>' +
         '<button type="button" data-composer-new-chat>' + (mode === "room" ? '新建房间聊天' : '新建聊天') + '</button>' +
@@ -753,12 +797,14 @@
       var ms = boot.settings || {};
       var ctxChar = currentContextCharacter();
       var charId = ctxChar && ctxChar.id || "";
+      var summaryStatus = contextSummaryStatus();
       title = "📖 故事概要与长效记忆";
       body = '<form class="modal-form context-memory-form" data-save-context-memory>' +
         '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">' +
         '<input type="hidden" name="roomId" value="' + attr(boot.activeRoom && boot.activeRoom.id || "") + '">' +
+        contextSummaryStatusMarkup(summaryStatus) +
         '<label>📖 故事概要<textarea name="storySummary" placeholder="保存到当前聊天/房间，用于压缩当前主线、时间线、核心事件。">' + h(currentStorySummary()) + '</textarea></label>' +
-        '<input type="hidden" name="summarizedMessageCount" value="' + attr((currentContextMemory().summarizedMessageCount || 0)) + '">' +
+        '<input type="hidden" name="summarizedMessageCount" value="' + attr(summaryStatus.summarizedMessageCount) + '">' +
         '<p class="field-note">AI 生成只读取最近消息窗口之前、且尚未纳入概要的旧消息；生成后会先填入文本框，保存时同步记录本次生成覆盖到的消息边界。</p>' +
         '<div class="context-summary-tools"><button type="button" class="button primary" data-summarize-context>AI 生成概要 / 更新概要</button><span class="context-summary-status" data-context-summary-status></span></div>' +
         '<label>全局长效记忆<textarea name="globalMemory" placeholder="保存到全局设置，用于固定宏观设定、世界观、长期规则。">' + h(ms.globalMemory || "") + '</textarea></label>' +

@@ -249,7 +249,8 @@ async function text(res) {
   const modalEnd = js.indexOf('} else if (modal.type === "new-act")');
   const modalBlock = js.slice(modalStart, modalEnd);
   assert.ok(modalBlock.includes('name="summarizedMessageCount"'), "context memory modal carries the summary boundary hidden field");
-  assert.ok(modalBlock.includes('currentContextMemory().summarizedMessageCount'), "context memory modal initializes boundary from scoped memory");
+  assert.ok(modalBlock.includes('summaryStatus.summarizedMessageCount'), "context memory modal initializes boundary from computed scoped summary status");
+  assert.ok(modalBlock.includes('contextSummaryStatusMarkup(summaryStatus)'), "context memory modal renders summary status details");
 
   const handlerStart = js.indexOf('var summarizeBtn = app.querySelector("[data-summarize-context]")');
   const handlerEnd = js.indexOf('if (f) f.addEventListener("submit"', handlerStart);
@@ -257,6 +258,17 @@ async function text(res) {
   assert.ok(handlerBlock.includes('input[name="summarizedMessageCount"]'), "summarize-context handler finds the boundary field");
   assert.ok(handlerBlock.includes('payload.splitIndex'), "summarize-context handler stores returned splitIndex before save");
   console.log("  context summary boundary handoff guard: ok");
+}
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+  assert.ok(js.includes("function contextSummaryStatus()"), "contextSummaryStatus() helper exists");
+  assert.ok(js.includes("function summaryEntryLabel()"), "summaryEntryLabel() helper exists");
+  assert.ok(js.includes('status.canSummarize ? " · 可更新"'), "composer context entry marks updateable summaries");
+  assert.ok(js.includes("可更新进故事概要"), "context memory modal explains updateable old-message count");
+  assert.ok(js.includes("updateMessageCount: candidateMessages.length"), "summary status counts updateable candidate messages");
+  assert.ok(js.includes("最近窗口保留"), "summary status explains recent window retention");
+  console.log("  context summary status prompt guard: ok");
 }
 
 {
