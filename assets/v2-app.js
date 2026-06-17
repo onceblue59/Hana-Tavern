@@ -431,7 +431,7 @@
     var popup = ui.composerMenuOpen ? '<div class="composer-popup">' +
       '<div class="composer-popup-section"><strong>输入模式</strong>' + modeButtons + '<p>' + (ui.inputMode === "narration" ? '旁白会作为居中叙述写入上下文，不显示为气泡。' : '角色模式保持当前紫色输入框，按普通发言发送。') + '</p></div>' +
       '<div class="composer-popup-section"><strong>功能模块</strong>' +
-        '<button type="button" data-open-context-memory>总结上下文 / 长效记忆</button>' +
+        '<button type="button" data-open-context-memory>📖 故事概要 / 长效记忆</button>' +
         '<button type="button" data-open-new-act>时光流转 / 新篇章</button>' +
         '<button type="button" data-open-chat-history>聊天记录</button>' +
         '<button type="button" data-composer-new-chat>' + (mode === "room" ? '新建房间聊天' : '新建聊天') + '</button>' +
@@ -753,16 +753,17 @@
       var ms = boot.settings || {};
       var ctxChar = currentContextCharacter();
       var charId = ctxChar && ctxChar.id || "";
-      title = "🧠 上下文与长效记忆";
+      title = "📖 故事概要与长效记忆";
       body = '<form class="modal-form context-memory-form" data-save-context-memory>' +
         '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">' +
         '<input type="hidden" name="roomId" value="' + attr(boot.activeRoom && boot.activeRoom.id || "") + '">' +
-        '<label>故事概要<textarea name="storySummary" placeholder="保存到当前聊天/房间，用于压缩当前主线、时间线、核心事件。">' + h(currentStorySummary()) + '</textarea></label>' +
-        '<div class="context-summary-tools"><button type="button" class="button" data-summarize-context>AI 生成概要 / 更新概要</button><span class="context-summary-status" data-context-summary-status></span></div>' +
+        '<label>📖 故事概要<textarea name="storySummary" placeholder="保存到当前聊天/房间，用于压缩当前主线、时间线、核心事件。">' + h(currentStorySummary()) + '</textarea></label>' +
+        '<p class="field-note">AI 生成只读取最近消息窗口之前、且尚未纳入概要的旧消息；生成后会先填入文本框，点击保存后才写入当前聊天/房间。</p>' +
+        '<div class="context-summary-tools"><button type="button" class="button primary" data-summarize-context>AI 生成概要 / 更新概要</button><span class="context-summary-status" data-context-summary-status></span></div>' +
         '<label>全局长效记忆<textarea name="globalMemory" placeholder="保存到全局设置，用于固定宏观设定、世界观、长期规则。">' + h(ms.globalMemory || "") + '</textarea></label>' +
         '<input type="hidden" name="characterId" value="' + attr(charId) + '">' +
         (charId ? '<label>当前角色关系 / 好感度 / 核心共同经历' + (ctxChar && ctxChar.name ? '<span class="field-hint">' + h(ctxChar.name) + '</span>' : '') + '<textarea name="characterMemory" placeholder="保存到当前聊天/房间，只注入给该角色。">' + h(currentCharacterMemory()) + '</textarea></label>' : '<div class="empty slim">选择单聊角色或房间发言人后，可以补充角色专属记忆。</div>') +
-        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存并注入</button></div></form>';
+        '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存故事概要与记忆</button></div></form>';
     } else if (modal.type === "new-act") {
       title = "🪄 时光流转 / 新篇章";
       var scopeText = currentMode() === "room" ? "当前房间" : "当前单聊";
@@ -1404,7 +1405,7 @@
         var originalText = summarizeBtn.textContent;
         summarizeBtn.textContent = "生成中…";
         summarizeBtn.disabled = true;
-        if (status) status.textContent = "正在压缩旧消息";
+        if (status) status.textContent = "正在生成故事概要…";
         run(async function(){
           try {
             var data = await pageAction("summarize-context", new FormData(f));

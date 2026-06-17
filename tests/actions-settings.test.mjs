@@ -190,6 +190,55 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
 }
 
 
+// ── summarize-context: single chat starts after already summarized boundary ──
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "边界角色", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  await writeSettings({
+    recentMessageLimit: 4,
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    apiKey: "sk-test"
+  }, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "已有概要：前两条已经压缩。", summarizedMessageCount: 2 },
+    messages: [
+      { id: "b1", role: "user", content: "已压缩旧消息：不要再次进入概要。" },
+      { id: "b2", role: "assistant", content: "已压缩旧回复：不要再次进入概要。" },
+      { id: "b3", role: "user", content: "新增旧消息：这次应该进入概要。" },
+      { id: "b4", role: "assistant", content: "最近一：不要进入概要。" },
+      { id: "b5", role: "user", content: "最近二：不要进入概要。" },
+      { id: "b6", role: "assistant", content: "最近三：不要进入概要。" },
+      { id: "b7", role: "user", content: "最近四：不要进入概要。" }
+    ]
+  }, ctx);
+  await writeState({ activeCharacterId: character.id, activeChatId: chat.id, activeMode: "single", currentSession: { type: "single", id: character.id } }, ctx);
+
+  await withMockFetch(async (url, options) => {
+    const body = JSON.parse(options.body);
+    const prompt = body.messages[1].content;
+    assert.ok(prompt.includes("已有概要：前两条已经压缩。"));
+    assert.ok(prompt.includes("新增旧消息：这次应该进入概要。"));
+    assert.ok(!prompt.includes("已压缩旧消息：不要再次进入概要。"));
+    assert.ok(!prompt.includes("已压缩旧回复：不要再次进入概要。"));
+    assert.ok(!prompt.includes("最近一：不要进入概要。"));
+    return new Response(JSON.stringify({ choices: [{ message: { content: "新概要：只合并新增旧消息。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "summarize-context", chatId: chat.id, ajax: "1" }, ctx);
+    assert.equal(result?.type, "ajax-ok");
+    assert.equal(result.data.storySummary, "新概要：只合并新增旧消息。");
+    assert.equal(result.data.startIndex, 2);
+    assert.equal(result.data.splitIndex, 3);
+  });
+
+  console.log("  summarize-context single chat skips already summarized messages: ok");
+}
+
+
 // ── summarize-context: empty model response returns ajax-ok and keeps existing summary ──
 
 {
@@ -269,6 +318,52 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
   assert.equal(savedRoom.contextMemory.storySummary, "旧房间概要：众人在酒馆集合。", "summarize-context should not auto-save room summary");
 
   console.log("  summarize-context room uses currentSession and room memory: ok");
+}
+
+
+// ── summarize-context: room summary starts after already summarized boundary ──
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  const charA = await createCharacter({ name: "房间A", prompt: "测试" }, ctx);
+  const charB = await createCharacter({ name: "房间B", prompt: "测试" }, ctx);
+  await writeSettings({ recentMessageLimit: 3, baseUrl: "https://api.test/v1/", model: "summary-model" }, ctx);
+  const created = await handleAction({ action: "create-room", memberIds: JSON.stringify([charA.id, charB.id]), title: "边界房间", ajax: "1" }, ctx);
+  const room = created.data.room;
+  await writeRoom({
+    ...room,
+    contextMemory: { storySummary: "房间已有概要：第一条已压缩。", summarizedMessageCount: 1 },
+    messages: [
+      { id: "br1", role: "assistant", speakerId: charA.id, speakerName: "房间A", content: "房间已压缩消息：不要再次进入概要。" },
+      { id: "br2", role: "assistant", speakerId: charB.id, speakerName: "房间B", content: "房间新增旧消息：应该进入概要。" },
+      { id: "br3", role: "user", speakerId: "__user", speakerName: "你", content: "房间新增旧用户消息：应该进入概要。" },
+      { id: "br4", role: "assistant", speakerId: charA.id, speakerName: "房间A", content: "房间最近一：不要进入概要。" },
+      { id: "br5", role: "assistant", speakerId: charB.id, speakerName: "房间B", content: "房间最近二：不要进入概要。" },
+      { id: "br6", role: "user", speakerId: "__user", speakerName: "你", content: "房间最近三：不要进入概要。" },
+      { id: "br7", role: "assistant", speakerId: charA.id, speakerName: "房间A", content: "房间最近四：不要进入概要。" }
+    ]
+  }, ctx);
+  await writeState({ activeMode: "group", activeRoomId: room.id, currentSession: { type: "room", id: room.id } }, ctx);
+
+  await withMockFetch(async (url, options) => {
+    const body = JSON.parse(options.body);
+    const prompt = body.messages[1].content;
+    assert.ok(prompt.includes("房间已有概要：第一条已压缩。"));
+    assert.ok(prompt.includes("房间新增旧消息：应该进入概要。"));
+    assert.ok(prompt.includes("房间新增旧用户消息：应该进入概要。"));
+    assert.ok(!prompt.includes("房间已压缩消息：不要再次进入概要。"));
+    assert.ok(!prompt.includes("房间最近一：不要进入概要。"));
+    return new Response(JSON.stringify({ choices: [{ message: { content: "房间新概要：只合并新增旧消息。" } }] }), { status: 200 });
+  }, async () => {
+    const result = await handleAction({ action: "summarize-context", roomId: room.id, ajax: "1" }, ctx);
+    assert.equal(result?.type, "ajax-ok");
+    assert.equal(result.data.storySummary, "房间新概要：只合并新增旧消息。");
+    assert.equal(result.data.startIndex, 1);
+    assert.equal(result.data.splitIndex, 3);
+  });
+
+  console.log("  summarize-context room skips already summarized messages: ok");
 }
 
 

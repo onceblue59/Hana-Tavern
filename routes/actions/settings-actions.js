@@ -184,14 +184,18 @@ export async function handleSettingsAction(action, body, ctx = {}) {
       const room = await getRoom(session.id, ctx);
       if (!room) throw new Error("当前房间不存在，无法生成上下文概要。");
       const contextMemory = normalizeContextMemory(room.contextMemory);
-      const { oldMessages, recentLimit, totalMessages } = summarizeCandidateMessages(room.messages || [], settings);
+      const { oldMessages, recentLimit, totalMessages, splitIndex, startIndex } = summarizeCandidateMessages(room.messages || [], settings, {
+        startIndex: contextMemory.summarizedMessageCount
+      });
       if (!oldMessages.length) {
         return {
           type: "ajax-ok",
           data: {
             storySummary: contextMemory.storySummary || "",
             skipped: true,
-            reason: totalMessages <= recentLimit ? "当前房间消息数量未超过最近消息窗口，无需压缩。" : "没有可压缩的旧房间消息。"
+            reason: totalMessages <= recentLimit
+              ? "当前房间消息数量未超过最近消息窗口，无需压缩。"
+              : (startIndex >= splitIndex ? "早期房间消息已经纳入现有故事概要，暂无新的旧消息需要压缩。" : "没有可压缩的旧房间消息。")
           }
         };
       }
@@ -202,7 +206,8 @@ export async function handleSettingsAction(action, body, ctx = {}) {
         oldMessages,
         nameMap,
         settings,
-        scopeLabel: `房间“${room.name || room.title || "群聊房间"}”`
+        scopeLabel: `房间“${room.name || room.title || "群聊房间"}”`,
+        startIndex
       }, contextMemory.storySummary);
       if (!summary.summarized) {
         return {
@@ -215,20 +220,24 @@ export async function handleSettingsAction(action, body, ctx = {}) {
           }
         };
       }
-      return { type: "ajax-ok", data: { storySummary: summary.storySummary } };
+      return { type: "ajax-ok", data: { storySummary: summary.storySummary, startIndex, splitIndex } };
     }
 
     if (session.type === "single") {
       const chat = await resolveSingleChatForSummary(body, state, session, ctx);
       const contextMemory = normalizeContextMemory(chat.contextMemory);
-      const { oldMessages, recentLimit, totalMessages } = summarizeCandidateMessages(chat.messages || [], settings);
+      const { oldMessages, recentLimit, totalMessages, splitIndex, startIndex } = summarizeCandidateMessages(chat.messages || [], settings, {
+        startIndex: contextMemory.summarizedMessageCount
+      });
       if (!oldMessages.length) {
         return {
           type: "ajax-ok",
           data: {
             storySummary: contextMemory.storySummary || "",
             skipped: true,
-            reason: totalMessages <= recentLimit ? "当前聊天消息数量未超过最近消息窗口，无需压缩。" : "没有可压缩的旧聊天消息。"
+            reason: totalMessages <= recentLimit
+              ? "当前聊天消息数量未超过最近消息窗口，无需压缩。"
+              : (startIndex >= splitIndex ? "早期聊天消息已经纳入现有故事概要，暂无新的旧消息需要压缩。" : "没有可压缩的旧聊天消息。")
           }
         };
       }
@@ -237,7 +246,8 @@ export async function handleSettingsAction(action, body, ctx = {}) {
         oldMessages,
         nameMap: {},
         settings,
-        scopeLabel: `单聊“${chat.title || chat.characterName || "当前聊天"}”`
+        scopeLabel: `单聊“${chat.title || chat.characterName || "当前聊天"}”`,
+        startIndex
       }, contextMemory.storySummary);
       if (!summary.summarized) {
         return {
@@ -250,7 +260,7 @@ export async function handleSettingsAction(action, body, ctx = {}) {
           }
         };
       }
-      return { type: "ajax-ok", data: { storySummary: summary.storySummary } };
+      return { type: "ajax-ok", data: { storySummary: summary.storySummary, startIndex, splitIndex } };
     }
 
     throw new Error("未知会话类型，无法生成上下文概要。");
