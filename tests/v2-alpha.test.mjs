@@ -245,6 +245,22 @@ async function text(res) {
 
 {
   const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
+  const modalStart = js.indexOf('} else if (modal.type === "context-memory")');
+  const modalEnd = js.indexOf('} else if (modal.type === "new-act")');
+  const modalBlock = js.slice(modalStart, modalEnd);
+  assert.ok(modalBlock.includes('name="summarizedMessageCount"'), "context memory modal carries the summary boundary hidden field");
+  assert.ok(modalBlock.includes('currentContextMemory().summarizedMessageCount'), "context memory modal initializes boundary from scoped memory");
+
+  const handlerStart = js.indexOf('var summarizeBtn = app.querySelector("[data-summarize-context]")');
+  const handlerEnd = js.indexOf('if (f) f.addEventListener("submit"', handlerStart);
+  const handlerBlock = js.slice(handlerStart, handlerEnd);
+  assert.ok(handlerBlock.includes('input[name="summarizedMessageCount"]'), "summarize-context handler finds the boundary field");
+  assert.ok(handlerBlock.includes('payload.splitIndex'), "summarize-context handler stores returned splitIndex before save");
+  console.log("  context summary boundary handoff guard: ok");
+}
+
+{
+  const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
 
   // currentMessageTarget() must exist
   assert.ok(js.includes("function currentMessageTarget()"), "currentMessageTarget() exists");

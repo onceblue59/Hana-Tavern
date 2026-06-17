@@ -758,7 +758,8 @@
         '<input type="hidden" name="chatId" value="' + attr(boot.activeChat && boot.activeChat.id || "") + '">' +
         '<input type="hidden" name="roomId" value="' + attr(boot.activeRoom && boot.activeRoom.id || "") + '">' +
         '<label>📖 故事概要<textarea name="storySummary" placeholder="保存到当前聊天/房间，用于压缩当前主线、时间线、核心事件。">' + h(currentStorySummary()) + '</textarea></label>' +
-        '<p class="field-note">AI 生成只读取最近消息窗口之前、且尚未纳入概要的旧消息；生成后会先填入文本框，点击保存后才写入当前聊天/房间。</p>' +
+        '<input type="hidden" name="summarizedMessageCount" value="' + attr((currentContextMemory().summarizedMessageCount || 0)) + '">' +
+        '<p class="field-note">AI 生成只读取最近消息窗口之前、且尚未纳入概要的旧消息；生成后会先填入文本框，保存时同步记录本次生成覆盖到的消息边界。</p>' +
         '<div class="context-summary-tools"><button type="button" class="button primary" data-summarize-context>AI 生成概要 / 更新概要</button><span class="context-summary-status" data-context-summary-status></span></div>' +
         '<label>全局长效记忆<textarea name="globalMemory" placeholder="保存到全局设置，用于固定宏观设定、世界观、长期规则。">' + h(ms.globalMemory || "") + '</textarea></label>' +
         '<input type="hidden" name="characterId" value="' + attr(charId) + '">' +
@@ -1413,6 +1414,8 @@
             var payload = (data && data.actionData) || {};
             var target = f.querySelector('textarea[name="storySummary"]');
             if (target && typeof payload.storySummary === "string") target.value = payload.storySummary;
+            var boundary = f.querySelector('input[name="summarizedMessageCount"]');
+            if (boundary && typeof payload.splitIndex === "number") boundary.value = String(payload.splitIndex);
             if (status) status.textContent = payload.skipped ? (payload.reason || "没有需要压缩的旧消息。") : "已填入概要，可继续手动微调后保存。";
           } finally {
             summarizeBtn.textContent = originalText;

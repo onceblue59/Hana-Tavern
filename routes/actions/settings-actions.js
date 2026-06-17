@@ -48,6 +48,23 @@ async function resolveSingleChatForSummary(body, state, session, ctx) {
   return chat;
 }
 
+function resolveSubmittedSummaryBoundary(body, baseMemory = {}, splitIndex = 0) {
+  const maxBoundary = Math.max(0, Math.floor(Number(splitIndex) || 0));
+  const baseBoundary = Math.max(0, Math.min(Math.floor(Number(baseMemory.summarizedMessageCount) || 0), maxBoundary));
+
+  // New V2 UI submits the exact boundary returned by summarize-context. This
+  // avoids marking messages that arrived after generation as already summarized.
+  // Older clients omit the field, so keep the previous behavior and treat the
+  // current old-message split as summarized when the user manually saves.
+  if (!hasField(body, "summarizedMessageCount")) {
+    return Math.max(baseBoundary, maxBoundary);
+  }
+
+  const submitted = Math.floor(Number(field(body, "summarizedMessageCount")) || 0);
+  const submittedBoundary = Math.max(0, Math.min(submitted, maxBoundary));
+  return Math.max(baseBoundary, submittedBoundary);
+}
+
 export async function handleSettingsAction(action, body, ctx = {}) {
   await ensureStore(ctx);
 
@@ -143,34 +160,35 @@ export async function handleSettingsAction(action, body, ctx = {}) {
       availableModels: existing.availableModels || []
     }, ctx);
 
-    const activeRoomId = state.activeMode === "group" || state.currentSession?.type === "room"
-      ? (state.activeRoomId || state.currentSession?.id || "")
-      : "";
+    const session = resolveContextActionSession(body, state);
+    if (!session?.type || !session.id) throw new Error("当前会话不存在，无法保存上下文概要。");
 
-    if (activeRoomId) {
-      const room = await getRoom(activeRoomId, ctx);
+    if (session.type === "room") {
+      const room = await getRoom(session.id, ctx);
       if (!room) throw new Error("当前房间不存在，无法保存上下文概要。");
       const splitIndex = Math.max(0, (room.messages || []).length - recentMessageLimit(existing));
       const baseMemory = normalizeContextMemory(room.contextMemory);
       const contextMemory = {
         ...buildContextMemoryPatch({ storySummary, characterId, characterMemory }, baseMemory),
-        summarizedMessageCount: Math.max(baseMemory.summarizedMessageCount || 0, splitIndex)
+        summarizedMessageCount: resolveSubmittedSummaryBoundary(body, baseMemory, splitIndex)
       };
       await writeRoom({ ...room, contextMemory }, ctx);
       return { type: "ok", text: "当前房间上下文概要已保存。" };
     }
 
-    const chatId = field(body, "chatId") || state.activeChatId || "";
-    const chat = await getChat(chatId, ctx);
-    if (!chat || chat.mode === "group") throw new Error("当前聊天不存在，无法保存上下文概要。");
-    const splitIndex = Math.max(0, (chat.messages || []).length - recentMessageLimit(existing));
-    const baseMemory = normalizeContextMemory(chat.contextMemory);
-    const contextMemory = {
-      ...buildContextMemoryPatch({ storySummary, characterId, characterMemory }, baseMemory),
-      summarizedMessageCount: Math.max(baseMemory.summarizedMessageCount || 0, splitIndex)
-    };
-    await writeChat({ ...chat, contextMemory }, ctx);
-    return { type: "ok", text: "当前聊天上下文概要已保存。" };
+    if (session.type === "single") {
+      const chat = await resolveSingleChatForSummary(body, state, session, ctx);
+      const splitIndex = Math.max(0, (chat.messages || []).length - recentMessageLimit(existing));
+      const baseMemory = normalizeContextMemory(chat.contextMemory);
+      const contextMemory = {
+        ...buildContextMemoryPatch({ storySummary, characterId, characterMemory }, baseMemory),
+        summarizedMessageCount: resolveSubmittedSummaryBoundary(body, baseMemory, splitIndex)
+      };
+      await writeChat({ ...chat, contextMemory }, ctx);
+      return { type: "ok", text: "当前聊天上下文概要已保存。" };
+    }
+
+    throw new Error("未知会话类型，无法保存上下文概要。");
   }
 
 

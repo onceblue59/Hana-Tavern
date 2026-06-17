@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createTestCtx, readJson, withMockFetch } from "./helpers.mjs";
 import { handleAction, field } from "../routes/actions/index.js";
 import { ensureStore, paths, readSettings, writeSettings, writeState } from "../lib/store.js";
-import { getRoom, writeRoom } from "../lib/rooms.js";
+import { createRoom, getRoom, writeRoom } from "../lib/rooms.js";
 import { createCharacter } from "../lib/characters.js";
 import { createChat, getChat, writeChat } from "../lib/chats.js";
 
@@ -107,6 +107,91 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
   assert.equal(settings.storySummary, "", "story summary should not be stored globally");
 
   console.log("  save-context-memory scopes summary to active chat: ok");
+}
+
+
+// ── save-context-memory: generated summary boundary is preserved when messages grow ──
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  await writeSettings({ recentMessageLimit: 4 }, ctx);
+  const character = await createCharacter({ name: "边界保存角色", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "旧概要", summarizedMessageCount: 1 },
+    messages: [
+      { id: "s1", role: "user", content: "已压缩一" },
+      { id: "s2", role: "assistant", content: "生成时纳入一" },
+      { id: "s3", role: "user", content: "生成时纳入二" },
+      { id: "s4", role: "assistant", content: "生成后的新增旧消息，不应被误标" },
+      { id: "s5", role: "user", content: "最近一" },
+      { id: "s6", role: "assistant", content: "最近二" },
+      { id: "s7", role: "user", content: "最近三" },
+      { id: "s8", role: "assistant", content: "最近四" }
+    ]
+  }, ctx);
+  await writeState({ activeCharacterId: character.id, activeChatId: chat.id, activeMode: "single", currentSession: { type: "single", id: character.id } }, ctx);
+
+  await handleAction({
+    action: "save-context-memory",
+    chatId: chat.id,
+    storySummary: "新概要：只覆盖生成时的旧消息",
+    summarizedMessageCount: "3"
+  }, ctx);
+
+  const savedChat = await getChat(chat.id, ctx);
+  assert.equal(savedChat.contextMemory.storySummary, "新概要：只覆盖生成时的旧消息");
+  assert.equal(savedChat.contextMemory.summarizedMessageCount, 3, "save must not advance beyond summarize-context splitIndex submitted by the UI");
+
+  console.log("  save-context-memory preserves submitted summary boundary: ok");
+}
+
+
+// ── save-context-memory: explicit roomId wins over stale single currentSession ──
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  await writeSettings({ recentMessageLimit: 4 }, ctx);
+  const singleCharacter = await createCharacter({ name: "单聊角色", prompt: "测试" }, ctx);
+  const roomCharacter = await createCharacter({ name: "房间角色", prompt: "测试" }, ctx);
+  const chat = await createChat(singleCharacter, ctx);
+  const room = await createRoom({ name: "边界房间", memberIds: [roomCharacter.id] }, ctx);
+  await writeRoom({
+    ...room,
+    contextMemory: { storySummary: "旧房间概要", summarizedMessageCount: 0 },
+    messages: [
+      { id: "r1", role: "user", speakerId: "__user", speakerName: "你", content: "房间旧消息一" },
+      { id: "r2", role: "assistant", speakerId: roomCharacter.id, speakerName: roomCharacter.name, content: "房间旧回复二" },
+      { id: "r3", role: "user", speakerId: "__user", speakerName: "你", content: "房间最近一" },
+      { id: "r4", role: "assistant", speakerId: roomCharacter.id, speakerName: roomCharacter.name, content: "房间最近二" },
+      { id: "r5", role: "user", speakerId: "__user", speakerName: "你", content: "房间最近三" },
+      { id: "r6", role: "assistant", speakerId: roomCharacter.id, speakerName: roomCharacter.name, content: "房间最近四" }
+    ]
+  }, ctx);
+  await writeState({
+    activeCharacterId: singleCharacter.id,
+    activeChatId: chat.id,
+    activeMode: "single",
+    currentSession: { type: "single", id: singleCharacter.id }
+  }, ctx);
+
+  await handleAction({
+    action: "save-context-memory",
+    roomId: room.id,
+    storySummary: "新房间概要：显式 roomId 生效",
+    summarizedMessageCount: "2"
+  }, ctx);
+
+  const savedRoom = await getRoom(room.id, ctx);
+  const savedChat = await getChat(chat.id, ctx);
+  assert.equal(savedRoom.contextMemory.storySummary, "新房间概要：显式 roomId 生效");
+  assert.equal(savedRoom.contextMemory.summarizedMessageCount, 2);
+  assert.notEqual(savedChat.contextMemory?.storySummary, "新房间概要：显式 roomId 生效", "stale single session must not receive room memory");
+
+  console.log("  save-context-memory explicit roomId beats stale single session: ok");
 }
 
 
