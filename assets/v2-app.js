@@ -1071,8 +1071,18 @@
   function renderBrand() {
     return '<div class="brand-card"><div class="brand-title">Hana Tavern 🍷</div><div class="brand-sub">嘘，ta们正在里面等你。</div></div>';
   }
+  function sidebarLayoutIcon(extraClass) {
+    return '<svg class="sidebar-layout-icon ' + attr(extraClass || '') + '" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
+      '<rect x="4.75" y="5" width="14.5" height="14" rx="2.25" fill="none" stroke="currentColor" stroke-width="1.7"></rect>' +
+      '<path d="M9.25 5v14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>' +
+      '</svg>';
+  }
+  function renderLeftDockToggle() {
+    return '<button type="button" class="nav-dock-toggle' + (ui.leftDockOpen ? ' open' : '') + '" data-toggle-left-dock aria-label="' + (ui.leftDockOpen ? '隐藏左侧栏' : '显示左侧栏') + '" title="' + (ui.leftDockOpen ? '隐藏左侧栏' : '显示左侧栏') + '">' + sidebarLayoutIcon('left-icon') + '</button>';
+  }
   function renderNavRail() {
     return '<nav class="nav-rail" aria-label="Hana Tavern 导航">' +
+      renderLeftDockToggle() +
       '<button class="nav-btn ' + (ui.tab === 'settings' ? 'active' : '') + '" data-tab="settings"><span class="nav-icon">⚙️</span><span class="nav-label">设置</span></button>' +
       '<button class="nav-btn ' + (ui.tab === 'single' ? 'active' : '') + '" data-tab="single"><span class="nav-icon">💬</span><span class="nav-label">单聊</span></button>' +
       '<button class="nav-btn ' + (ui.tab === 'rooms' ? 'active' : '') + '" data-tab="rooms"><span class="nav-icon">🏠</span><span class="nav-label">房间</span></button>' +
@@ -1488,13 +1498,12 @@
   }
 
   function renderSideDockToggles() {
-    return '<button type="button" class="sidebar-toggle sidebar-toggle-left' + (ui.leftDockOpen ? ' open' : '') + '" data-toggle-left-dock title="' + (ui.leftDockOpen ? '隐藏左侧栏' : '显示左侧栏') + '">' + (ui.leftDockOpen ? '‹' : '☰') + '</button>' +
-      '<button type="button" class="sidebar-toggle sidebar-toggle-right' + (ui.rightDockOpen ? ' open' : '') + '" data-toggle-right-dock title="' + (ui.rightDockOpen ? '隐藏右侧栏' : '显示右侧栏') + '">' + (ui.rightDockOpen ? '›' : '☰') + '</button>';
+    return '<button type="button" class="right-dock-toggle' + (ui.rightDockOpen ? ' open' : '') + '" data-toggle-right-dock aria-label="' + (ui.rightDockOpen ? '隐藏右侧面板' : '显示右侧面板') + '" title="' + (ui.rightDockOpen ? '隐藏右侧面板' : '显示右侧面板') + '">' + sidebarLayoutIcon('right-icon') + '</button>';
   }
   function renderShell() {
     if (isWidget) return '<div class="widget-shell">' + renderCenter() + '</div>';
     return '<div class="tavern-shell ' + (ui.leftDockOpen ? 'left-open' : 'left-closed') + ' ' + (ui.rightDockOpen ? 'right-open' : 'right-closed') + '" data-dock="' + attr(ui.tab) + '">' +
-      '<div class="left-wing">' + renderLeftDrawer() + renderNavRail() + '</div>' +
+      '<div class="left-wing">' + renderNavRail() + renderLeftDrawer() + '</div>' +
       renderCenter() +
       '<div class="right-wing">' + renderRightInspector() + '</div>' +
       renderSideDockToggles() + renderModal() + '</div>';
