@@ -653,6 +653,10 @@ button.history-row:hover { border-color: rgba(var(--accent-rgb),.34); background
 .world-book-inline-load { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .world-book-inline-load select { min-height: 32px; }
 .world-book-io-tools.compact { gap: 6px; }
+.world-book-io-actions { gap: 6px; }
+.world-book-io-actions .button { min-height: 28px; padding: 4px 9px; font-size: 11px; border-radius: 8px; }
+.world-book-export-status { font-size: 11.5px; line-height: 1.45; }
+
 
 @media (max-width: 980px) {
   .header-world-book-btn { max-width: 170px; }

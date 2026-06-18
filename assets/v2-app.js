@@ -62,7 +62,8 @@
     roomGeneration: null,
     characterExportMenuId: "",
     characterExportStatus: "",
-    worldBookMenuOpen: false
+    worldBookMenuOpen: false,
+    worldBookExportStatus: ""
   };
 
   function h(value) {
@@ -128,23 +129,15 @@
   }
 
   function triggerFileDownload(url, fileName) {
-    var frameName = "hana_tavern_download_" + Date.now() + "_" + Math.random().toString(16).slice(2);
-    var frame = document.createElement("iframe");
-    frame.name = frameName;
-    frame.style.display = "none";
-    frame.setAttribute("aria-hidden", "true");
-    document.body.appendChild(frame);
-
     var a = document.createElement("a");
     a.href = url;
-    a.target = frameName;
+    a.target = "_blank";
     a.download = fileName || "download";
-    a.rel = "noopener";
+    a.rel = "noopener noreferrer";
     a.style.display = "none";
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(function(){ try { frame.remove(); } catch (_) {} }, 60000);
   }
   function triggerCharacterExportDownload(characterId, format, fileName) {
     var url = routeUrl("/character-export/" + encodeURIComponent(characterId) + "/" + encodeURIComponent(format || "json") + "?v=" + encodeURIComponent(Date.now()));
@@ -892,8 +885,9 @@
 
   function renderWorldBookImportExportTools(selectedBookId) {
     return '<div class="world-book-io-tools compact">' +
-      '<div class="button-row"><button type="button" class="button" data-export-world-book-all>导出全库</button><button type="button" class="button" data-import-world-book>导入 JSON</button><button type="button" class="button" data-open-world-book-assist>AI 拆分</button></div>' +
+      '<div class="button-row compact world-book-io-actions"><button type="button" class="button" data-export-world-book-all>导出全库</button><button type="button" class="button" data-import-world-book>导入 json/txt</button><button type="button" class="button" data-open-world-book-assist>AI 拆分</button></div>' +
       '<input type="file" accept=".json,.txt,application/json,text/plain" data-world-book-import-input hidden>' +
+      (ui.worldBookExportStatus ? '<div class="world-book-export-status muted">' + h(ui.worldBookExportStatus) + '</div>' : '') +
       '<div class="world-book-inline-load muted">导入后只保存到世界书库，需要使用时再从当前聊天/房间 Header 手动加载。</div>' +
       '<p class="field-note">导入只会创建世界书和条目，不会写入角色卡。</p>' +
       '</div>';
@@ -2317,6 +2311,8 @@
       var book = worldBookById(bookId);
       if (!book) return;
       triggerWorldBookExportDownload(bookId, "hana-world-book-" + safeFileName(book.name || book.id, "world-book") + ".json");
+      ui.worldBookExportStatus = "已请求导出《" + (book.name || "世界书") + "》，请查看 Hana / 浏览器下载目录。";
+      render();
     }); });
 
     ;(function(){
@@ -2324,6 +2320,8 @@
       if (btn) btn.addEventListener("click", function(e){
         e.preventDefault();
         triggerWorldBookExportDownload("", "hana-world-book-export.json");
+        ui.worldBookExportStatus = "已请求导出全库，请查看 Hana / 浏览器下载目录。";
+        render();
       });
     })();
     ;(function(){
