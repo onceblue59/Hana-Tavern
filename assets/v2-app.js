@@ -129,15 +129,12 @@
   }
 
   function triggerFileDownload(url, fileName) {
-    var a = document.createElement("a");
-    a.href = url;
-    a.target = "_blank";
-    a.download = fileName || "download";
-    a.rel = "noopener noreferrer";
-    a.style.display = "none";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    var iframe = document.createElement("iframe");
+    iframe.style.display = "none";
+    iframe.setAttribute("aria-hidden", "true");
+    document.body.appendChild(iframe);
+    iframe.src = url;
+    setTimeout(function(){ try { iframe.remove(); } catch (_) {} }, 60000);
   }
   function triggerCharacterExportDownload(characterId, format, fileName) {
     var url = routeUrl("/character-export/" + encodeURIComponent(characterId) + "/" + encodeURIComponent(format || "json") + "?v=" + encodeURIComponent(Date.now()));
