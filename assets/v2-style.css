@@ -1151,3 +1151,178 @@ input, textarea, select,
     inset 0 1px 0 rgba(255,255,255,.065),
     var(--shadow);
 }
+
+/* P0.2 unified global ambient: one low-brightness shell light source.
+   Keep the chat area readable, but stop the center panel and side panels from drawing separate strong glows. */
+:root {
+  --glass-bg: rgba(14, 12, 26, .54);
+  --glass-bg-soft: rgba(20, 17, 35, .46);
+  --glass-bg-strong: rgba(18, 16, 31, .66);
+  --glass-border: rgba(218, 205, 255, .17);
+  --glass-border-strong: rgba(218, 205, 255, .29);
+}
+
+.tavern-shell {
+  isolation: isolate;
+  background: #090812 !important;
+}
+.tavern-shell::before,
+.tavern-shell::after {
+  content: none !important;
+  display: none !important;
+}
+.global-ambient-layer {
+  position: absolute;
+  inset: -110px;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 16% 10%, rgba(132, 96, 255, .13), transparent 34%),
+    radial-gradient(circle at 84% 16%, rgba(255, 125, 205, .065), transparent 32%),
+    radial-gradient(circle at 80% 86%, rgba(82, 154, 255, .07), transparent 38%),
+    linear-gradient(135deg, #090812 0%, #100c1f 45%, #080711 100%);
+}
+.global-ambient-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--ambient-bg);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: blur(48px) brightness(.34) saturate(1.18);
+  opacity: .46;
+  transform: scale(1.08);
+  transform-origin: center;
+  will-change: transform, filter;
+}
+.global-ambient-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 15% 10%, rgba(144, 104, 255, .12), transparent 34%),
+    radial-gradient(circle at 86% 15%, rgba(255, 130, 202, .055), transparent 31%),
+    radial-gradient(circle at 78% 86%, rgba(80, 150, 255, .06), transparent 38%),
+    radial-gradient(circle at 30% 84%, rgba(166, 84, 255, .045), transparent 34%),
+    linear-gradient(135deg, rgba(7,6,13,.72), rgba(13,9,25,.58) 44%, rgba(7,6,13,.78));
+}
+.left-wing,
+.center-chat,
+.right-wing,
+.right-dock-toggle {
+  position: relative;
+  z-index: 1;
+}
+
+.center-chat {
+  background: transparent !important;
+  isolation: isolate;
+  contain: paint;
+}
+.chat-ambient-backdrop {
+  background: transparent !important;
+}
+.chat-ambient-backdrop::before,
+.chat-ambient-backdrop::after,
+.room-chat .chat-ambient-backdrop::before {
+  content: none !important;
+  display: none !important;
+  opacity: 0 !important;
+  filter: none !important;
+}
+.chat-foreground,
+.room-chat .chat-foreground {
+  background:
+    linear-gradient(180deg, rgba(7,6,13,.20), rgba(7,6,13,.10) 42%, rgba(7,6,13,.26)) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.messages {
+  background: transparent !important;
+}
+
+.left-wing {
+  background: transparent !important;
+  border-right-color: rgba(218,205,255,.13) !important;
+}
+.nav-rail,
+.left-drawer,
+.right-wing,
+.right-inspector {
+  background: rgba(14, 12, 26, .56) !important;
+  border-color: rgba(218,205,255,.15) !important;
+  backdrop-filter: blur(18px) saturate(1.10) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.10) !important;
+}
+.nav-rail {
+  box-shadow:
+    inset -1px 0 0 rgba(255,255,255,.045),
+    inset 1px 0 0 rgba(255,255,255,.025) !important;
+}
+.left-drawer,
+.right-inspector {
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.055),
+    inset 0 -1px 0 rgba(255,255,255,.018),
+    0 18px 46px rgba(0,0,0,.24) !important;
+}
+.right-wing {
+  border-left-color: rgba(218,205,255,.15) !important;
+}
+
+.brand-card,
+.inspector-section,
+.settings-group,
+.context-memory-section,
+.world-book-section,
+.room-check-list {
+  background: linear-gradient(180deg, rgba(26, 23, 43, .50), rgba(13, 12, 24, .38)) !important;
+  border-color: rgba(224,213,255,.17) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.055),
+    0 12px 34px rgba(0,0,0,.15) !important;
+}
+.list-item,
+.room-list-card,
+.rule-card,
+.room-status-row,
+.inspector-member,
+.history-row,
+.context-summary-meter,
+.context-act-meter,
+.world-book-card,
+.world-book-book-card,
+.world-book-library-row,
+.world-book-entry-row,
+.world-book-active-card,
+.world-book-draft-card,
+.character-tile {
+  background: linear-gradient(180deg, rgba(255,255,255,.050), rgba(255,255,255,.024)) !important;
+  border-color: rgba(224,213,255,.14) !important;
+}
+.list-item:hover,
+.room-list-card:hover,
+.character-tile:hover {
+  background: linear-gradient(180deg, rgba(255,255,255,.070), rgba(255,255,255,.032)) !important;
+  border-color: rgba(var(--accent-rgb), .40) !important;
+}
+.list-item.active,
+.room-list-card.active,
+.character-tile.active {
+  background: linear-gradient(180deg, rgba(92, 76, 172, .22), rgba(32, 27, 66, .24)) !important;
+  border-color: rgba(174,161,255,.66) !important;
+}
+
+.chat-header,
+.composer {
+  background: linear-gradient(180deg, rgba(17,15,29,.76), rgba(9,8,17,.60)) !important;
+  border-color: rgba(224,213,255,.16) !important;
+  backdrop-filter: blur(10px) saturate(1.06) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.06) !important;
+}
+.message:not(.user):not(.error) {
+  background: linear-gradient(180deg, rgba(25,23,40,.80), rgba(17,16,29,.76)) !important;
+  border-color: rgba(224,213,255,.15) !important;
+}

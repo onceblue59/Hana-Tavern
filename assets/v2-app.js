@@ -369,11 +369,19 @@
     if (!room || !room.id || !room.ambientBackgroundPath) return "";
     return routeUrl("/room-background/" + encodeURIComponent(room.id) + "?v=" + encodeURIComponent(room.ambientBackgroundUpdatedAt || room.updatedAt || room.ambientBackgroundPath || ""));
   }
-  function renderAmbientBackgroundLayer() {
+  function ambientBackgroundUrl() {
     var mode = currentMode();
-    var src = mode === "room" ? roomAmbientBackgroundUrl(boot.activeRoom) : (boot.activeCharacter ? avatarUrl(boot.activeCharacter, "character") : "");
-    if (!src) return '<div class="chat-ambient-backdrop" aria-hidden="true"></div>';
-    return '<div class="chat-ambient-backdrop" aria-hidden="true" style="--chat-bg:url(' + attr(src) + ')"></div>';
+    if (mode === "room") return roomAmbientBackgroundUrl(boot.activeRoom);
+    if (!boot.activeCharacter) return "";
+    return backgroundUrl(boot.activeCharacter) || avatarUrl(boot.activeCharacter, "character");
+  }
+  function renderGlobalAmbientLayer() {
+    var src = ambientBackgroundUrl();
+    var style = src ? ' style="--ambient-bg:url(' + attr(src) + ')"' : '';
+    return '<div class="global-ambient-layer" aria-hidden="true"' + style + '></div>';
+  }
+  function renderAmbientBackgroundLayer() {
+    return '<div class="chat-ambient-backdrop" aria-hidden="true"></div>';
   }
   function avatar(entity, cls, kind) {
     entity = entity || {};
@@ -1503,6 +1511,7 @@
   function renderShell() {
     if (isWidget) return '<div class="widget-shell">' + renderCenter() + '</div>';
     return '<div class="tavern-shell ' + (ui.leftDockOpen ? 'left-open' : 'left-closed') + ' ' + (ui.rightDockOpen ? 'right-open' : 'right-closed') + '" data-dock="' + attr(ui.tab) + '">' +
+      renderGlobalAmbientLayer() +
       '<div class="left-wing">' + renderNavRail() + renderLeftDrawer() + '</div>' +
       renderCenter() +
       '<div class="right-wing">' + renderRightInspector() + '</div>' +
