@@ -151,6 +151,12 @@
     triggerFileDownload(url, fileName);
     return "server-download";
   }
+  function triggerWorldBookExportDownload(bookId, fileName) {
+    var scope = bookId ? encodeURIComponent(bookId) : "all";
+    var url = routeUrl("/world-book-export/" + scope + "?v=" + encodeURIComponent(Date.now()));
+    triggerFileDownload(url, fileName);
+    return "server-download";
+  }
 
 
   function loadImage(src) {
@@ -885,9 +891,8 @@
   }
 
   function renderWorldBookImportExportTools(selectedBookId) {
-    var selectedBook = worldBookById(selectedBookId);
     return '<div class="world-book-io-tools compact">' +
-      '<div class="button-row"><button type="button" class="button" data-export-world-book-all>导出全库</button><button type="button" class="button" data-export-world-book-current' + (!selectedBook ? ' disabled' : '') + '>导出当前书</button><button type="button" class="button" data-import-world-book>导入 JSON</button><button type="button" class="button" data-open-world-book-assist>AI 拆分</button></div>' +
+      '<div class="button-row"><button type="button" class="button" data-export-world-book-all>导出全库</button><button type="button" class="button" data-import-world-book>导入 JSON</button><button type="button" class="button" data-open-world-book-assist>AI 拆分</button></div>' +
       '<input type="file" accept=".json,.txt,application/json,text/plain" data-world-book-import-input hidden>' +
       '<div class="world-book-inline-load muted">导入后只保存到世界书库，需要使用时再从当前聊天/房间 Header 手动加载。</div>' +
       '<p class="field-note">导入只会创建世界书和条目，不会写入角色卡。</p>' +
@@ -2223,7 +2228,16 @@
     app.querySelectorAll("[data-delete-world-book-book]").forEach(function(btn){ btn.addEventListener("click", function(e){
       e.preventDefault();
       var id = btn.dataset.deleteWorldBookBook;
-      if (ui.deleteWorldBookConfirmId !== id) { ui.deleteWorldBookConfirmId = id; ui.modal = Object.assign({}, ui.modal || { type: "world-book", view: "library" }, { selectedBookId: id }); render(); return; }
+      if (ui.deleteWorldBookConfirmId !== id) {
+        ui.deleteWorldBookConfirmId = id;
+        app.querySelectorAll("[data-delete-world-book-book].confirm-delete, [data-delete-world-book-entry].confirm-delete").forEach(function(node){
+          node.classList.remove("confirm-delete");
+          node.textContent = "删除";
+        });
+        btn.classList.add("confirm-delete");
+        btn.textContent = "确认删除";
+        return;
+      }
       run(async function(){ mergeActionState(await pageAction("delete-world-book-book", { bookId: id })); ui.deleteWorldBookConfirmId = ""; await reload(); ui.modal = { type: "world-book", view: "library" }; render(); });
     }); });
     app.querySelectorAll("[data-edit-world-book-entry]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); var entry = worldBookEntryById(btn.dataset.editWorldBookEntry); ui.deleteWorldBookConfirmId = ""; ui.modal = { type: "world-book", view: "book", selectedBookId: entry && entry.bookId || selectedWorldBookId(), editId: btn.dataset.editWorldBookEntry }; render(); }); });
@@ -2233,7 +2247,16 @@
       var id = btn.dataset.deleteWorldBookEntry;
       var entry = worldBookEntryById(id);
       var selectedId = entry && entry.bookId || selectedWorldBookId();
-      if (ui.deleteWorldBookConfirmId !== id) { ui.deleteWorldBookConfirmId = id; ui.modal = Object.assign({}, ui.modal || { type: "world-book", view: "book" }, { view: "book", selectedBookId: selectedId }); render(); return; }
+      if (ui.deleteWorldBookConfirmId !== id) {
+        ui.deleteWorldBookConfirmId = id;
+        app.querySelectorAll("[data-delete-world-book-book].confirm-delete, [data-delete-world-book-entry].confirm-delete").forEach(function(node){
+          node.classList.remove("confirm-delete");
+          node.textContent = "删除";
+        });
+        btn.classList.add("confirm-delete");
+        btn.textContent = "确认";
+        return;
+      }
       run(async function(){ mergeActionState(await pageAction("delete-world-book-entry", { entryId: id })); ui.deleteWorldBookConfirmId = ""; await reload(); ui.modal = { type: "world-book", view: "book", selectedBookId: selectedId }; render(); });
     }); });
     var cancelWorldBookEdit = app.querySelector("[data-cancel-world-book-edit]");
@@ -2288,23 +2311,19 @@
     app.querySelectorAll("[data-new-world-book-book]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.deleteWorldBookConfirmId = ""; ui.modal = { type: "world-book", view: "new-book", selectedBookId: selectedWorldBookId() }; render(); }); });
     app.querySelectorAll("[data-new-world-book-entry]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.deleteWorldBookConfirmId = ""; ui.modal = { type: "world-book", view: "book", selectedBookId: selectedWorldBookId(), newEntry: true }; render(); }); });
     app.querySelectorAll("[data-open-world-book-assist]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "world-book", view: "assist", selectedBookId: selectedWorldBookId() }; render(); }); });
-    app.querySelectorAll("[data-export-world-book-book]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); var bookId = btn.dataset.exportWorldBookBook; var book = worldBookById(bookId); if (!book) return; downloadJson("hana-world-book-" + safeFileName(book.name || book.id, "world-book") + "-" + Date.now() + ".json", buildWorldBookExportPayload(bookId)); }); });
+    app.querySelectorAll("[data-export-world-book-book]").forEach(function(btn){ btn.addEventListener("click", function(e){
+      e.preventDefault();
+      var bookId = btn.dataset.exportWorldBookBook;
+      var book = worldBookById(bookId);
+      if (!book) return;
+      triggerWorldBookExportDownload(bookId, "hana-world-book-" + safeFileName(book.name || book.id, "world-book") + ".json");
+    }); });
 
     ;(function(){
       var btn = app.querySelector("[data-export-world-book-all]");
       if (btn) btn.addEventListener("click", function(e){
         e.preventDefault();
-        downloadJson("hana-world-book-export-" + Date.now() + ".json", buildWorldBookExportPayload());
-      });
-    })();
-    ;(function(){
-      var btn = app.querySelector("[data-export-world-book-current]");
-      if (btn) btn.addEventListener("click", function(e){
-        e.preventDefault();
-        var bookId = selectedWorldBookId();
-        var book = worldBookById(bookId);
-        if (!book) return;
-        downloadJson("hana-world-book-" + safeFileName(book.name || book.id, "world-book") + "-" + Date.now() + ".json", buildWorldBookExportPayload(bookId));
+        triggerWorldBookExportDownload("", "hana-world-book-export.json");
       });
     })();
     ;(function(){

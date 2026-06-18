@@ -4,9 +4,20 @@ const { readSettings, paths } = await import("../lib/store.js");
 const { getCharacter } = await import("../lib/characters.js");
 const { characterExportJsonBuffer, characterExportPngBuffer, safeExportFileName } = await import("../lib/character-export.js");
 const { getRoom } = await import("../lib/rooms.js");
+const { getWorldBookBook, listWorldBookEntries, listWorldBooks } = await import("../lib/world-book.js");
 const { readFile } = await import("node:fs/promises");
 const { basename, join } = await import("node:path");
 const { readAvatarDataUri, imageContentType } = await import("./page-data.js");
+
+function worldBookExportJsonBuffer(books = [], entries = []) {
+  return Buffer.from(JSON.stringify({
+    kind: "HanaWorldBookExport",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    books,
+    entries
+  }, null, 2), "utf8");
+}
 
 export default function registerAssetRoutes(app, ctx = {}) {
 
@@ -65,6 +76,39 @@ export default function registerAssetRoutes(app, ctx = {}) {
     } catch (error) {
       ctx.log?.error?.("[tavern] character export failed", error?.stack || error?.message || String(error));
       return c.body("Character export failed", 500);
+    }
+  });
+
+  app.get("/world-book-export/:scope", async (c) => {
+    const scope = String(c.req.param("scope") || "all");
+    try {
+      let books;
+      let entries;
+      let fileName;
+      if (scope === "all") {
+        books = await listWorldBooks(ctx);
+        entries = await listWorldBookEntries(ctx);
+        fileName = "hana-world-book-export.json";
+      } else {
+        const book = await getWorldBookBook(scope, ctx);
+        if (!book) return c.body("World book not found", 404);
+        books = [book];
+        entries = await listWorldBookEntries(ctx, { bookId: scope });
+        const safeName = safeExportFileName(book.name || book.id, "world-book");
+        fileName = `hana-world-book-${safeName}.json`;
+      }
+      const body = worldBookExportJsonBuffer(books, entries);
+      return new Response(new Uint8Array(body), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${encodeURIComponent(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+          "Cache-Control": "no-store"
+        }
+      });
+    } catch (error) {
+      ctx.log?.error?.("[tavern] world book export failed", error?.stack || error?.message || String(error));
+      return c.body("World book export failed", 500);
     }
   });
 
