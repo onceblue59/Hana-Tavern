@@ -77,9 +77,153 @@ Hana Tavern 是一个嵌入在 Hana 中的文字角色扮演聊天插件。它�
 ### 用户想多人聊天
 - 切换到「房间」Tab → 创建房间 → 添加成员 → 开始房间聊天
 
+## 导入格式参考（JSON）
+
+酒馆支持导入对话规则、正则规则和世界书的 JSON 数据。以下为各格式的字段说明。
+
+### 对话规则（Dialogue Rules）
+
+导入格式为 JSON 数组，每条规则结构如下：
+
+```json
+[
+  {
+    "name": "默认对话格式",
+    "content": "对话内容用双引号括起，每次回复不少于100字，详细描述场景、动作和内心活动。",
+    "enabled": true
+  },
+  {
+    "name": "第三人称限制",
+    "content": "始终使用第三人称叙事。",
+    "enabled": true
+  }
+]
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `name` | string | 规则名称，必填 |
+| `content` | string | 规则内容（注入给模型的提示文本），必填 |
+| `enabled` | boolean | 是否启用，默认 `true` |
+
+每条规则会按 `order` 排序后合并成一段系统提示注入给模型。
+
 ---
 
-## 注意事项
+### 正则规则（Regex Rules）
+
+导入格式为 JSON 数组，每条规则结构如下：
+
+```json
+[
+  {
+    "name": "结尾防升华截断",
+    "search": "(?<=(。|！|？|\"))[^。！？\"]+$",
+    "replace": "（待续……）",
+    "scope": "ai",
+    "priority": 10,
+    "enabled": true
+  },
+  {
+    "name": "用户输入去头尾空格",
+    "search": "^\\s+|\\s+$",
+    "replace": "",
+    "scope": "user",
+    "priority": 1,
+    "enabled": true
+  }
+]
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `name` | string | 规则名称 |
+| `search` | string | 正则表达式（不带 `/` 定界符），必填 |
+| `replace` | string | 替换文本，支持 `$1` 等回溯引用 |
+| `scope` | string | 作用范围：`"ai"` 作用于 AI 回复，`"user"` 作用于用户输入 |
+| `priority` | number | 优先级，数值越小越先执行 |
+| `enabled` | boolean | 是否启用，默认 `true` |
+
+---
+
+### 世界书（World Book）
+
+支持两种导入格式：标准导出格式和旧版数组格式。
+
+#### 标准导出格式
+
+```json
+{
+  "kind": "HanaWorldBookExport",
+  "version": 1,
+  "books": [
+    {
+      "name": "世界观设定",
+      "description": "故事世界的基础设定",
+      "enabled": true
+    }
+  ],
+  "entries": [
+    {
+      "bookId": "（对应上面 book 的 id）",
+      "title": "魔法学院",
+      "content": "位于大陆东部的最高魔法学府，拥有千年历史……",
+      "keywords": ["魔法学院", "学府", "魔法学校"],
+      "activationMode": "keyword",
+      "enabled": true,
+      "priority": 10
+    },
+    {
+      "bookId": "（对应上面 book 的 id）",
+      "title": "主角设定",
+      "content": "一个来自偏远村庄的少年，体内封印着远古魔王……",
+      "keywords": ["主角", "少年"],
+      "activationMode": "always",
+      "enabled": true,
+      "priority": 20
+    }
+  ]
+}
+```
+
+#### 旧版数组格式（兼容导入）
+
+```json
+[
+  {
+    "title": "条目名称",
+    "content": "条目内容",
+    "keywords": ["关键词1", "关键词2"],
+    "activationMode": "keyword"
+  }
+]
+```
+
+#### 世界书字段说明
+
+**Book 字段**
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `name` | string | 世界书名称，必填 |
+| `description` | string | 描述 |
+| `enabled` | boolean | 是否启用，默认 `true` |
+
+**Entry 字段**
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `bookId` | string | 所属世界书的 ID。标准格式导入时自动关联，数组格式导入会自动新建一本世界书 |
+| `title` | string | 条目名称 |
+| `content` | string | 条目内容，必填 |
+| `keywords` | string[] | 触发关键词列表（`activationMode` 为 `keyword` 时使用） |
+| `activationMode` | string | 触发模式：`"keyword"` 关键词触发、`"always"` 总是激活，默认 `"keyword"` |
+| `enabled` | boolean | 是否启用，默认 `true` |
+| `priority` | number | 优先级，数值越大优先度越高 |
+
+---
+
+
 
 - 所有数据存储在本地（`~/.hanako/plugins/hana-tavern/data/`），卸载插件前建议导出角色卡备份
 - 角色卡的人设 prompt 直接决定了角色回复质量，建议写详细
