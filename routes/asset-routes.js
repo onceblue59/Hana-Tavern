@@ -53,6 +53,31 @@ export default function registerAssetRoutes(app, ctx = {}) {
     } catch (e) { return c.body(null, 404); }
   });
 
+  app.post("/character-export/save", async (c) => {
+    try {
+      const body = await c.req.json();
+      const charId = body?.charId || "";
+      const format = String(body?.format || "json").toLowerCase();
+      if (format !== "json" && format !== "png") return c.json({ ok: false, error: "不支持的导出格式" }, 400);
+      const character = await getCharacter(charId, ctx);
+      if (!character) return c.json({ ok: false, error: "角色不存在" }, 404);
+      const safeName = safeExportFileName(character.name || character.id, "character");
+      const fileName = `${safeName}.${format}`;
+      const buf = format === "png"
+        ? await characterExportPngBuffer(character, ctx)
+        : characterExportJsonBuffer(character);
+      const exportDir = join(paths(ctx).root, "exports");
+      await mkdir(exportDir, { recursive: true });
+      const filePath = join(exportDir, fileName);
+      await writeFile(filePath, buf);
+      ctx.log?.info?.("[tavern] character export saved", filePath);
+      return c.json({ ok: true, path: filePath, fileName });
+    } catch (error) {
+      ctx.log?.error?.("[tavern] character export save failed", error?.stack || error?.message || String(error));
+      return c.json({ ok: false, error: String(error?.message || error) }, 500);
+    }
+  });
+
   app.get("/character-export/:charId/:format", async (c) => {
     const charId = c.req.param("charId");
     const format = String(c.req.param("format") || "json").toLowerCase();

@@ -1936,11 +1936,14 @@
         var format = btn.dataset.exportFormat || "json";
         var ch = byId(boot.characters || [], characterId) || (boot.activeCharacter && boot.activeCharacter.id === characterId ? boot.activeCharacter : null);
         if (!ch) return showError(new Error("导出失败：角色不存在。"));
-        var payload = characterExportPayload(ch);
-        var baseName = safeFileName(payload.name || payload.id, "character");
         try {
-          triggerCharacterExportDownload(characterId, format === "png" ? "png" : "json", baseName + (format === "png" ? ".png" : ".json"));
-          ui.characterExportStatus = "已请求导出下载，请查看 Hana / 浏览器下载目录。";
+          var res = await fetch(routeUrl("/character-export/save"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ charId: characterId, format: format }) });
+          var json = await res.json();
+          if (json.ok) {
+            ui.characterExportStatus = "已保存到 " + json.path;
+          } else {
+            ui.characterExportStatus = "导出失败：" + (json.error || "未知错误");
+          }
         } catch (error) {
           showError(error);
           return;
