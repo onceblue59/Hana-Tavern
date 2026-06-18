@@ -60,6 +60,8 @@
     inputMode: "character",
     pendingActDivider: null,
     roomGeneration: null,
+    leftDockOpen: true,
+    rightDockOpen: true,
     characterExportMenuId: "",
     characterExportStatus: "",
     worldBookMenuOpen: false,
@@ -169,7 +171,7 @@
     try {
       var img = await loadImage(url);
       if (!img || !img.width || !img.height) throw new Error("背景图读取失败。");
-      var maxEdge = 480;
+      var maxEdge = 960;
       var scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
       var width = Math.max(1, Math.round(img.width * scale));
       var height = Math.max(1, Math.round(img.height * scale));
@@ -179,10 +181,10 @@
       var ctx = canvas.getContext("2d");
       ctx.drawImage(img, 0, 0, width, height);
       try {
-        var webp = await canvasBlob(canvas, "image/webp", .72);
+        var webp = await canvasBlob(canvas, "image/webp", .84);
         return { blob: webp, fileName: "background-ambient.webp" };
       } catch (_) {
-        var jpeg = await canvasBlob(canvas, "image/jpeg", .78);
+        var jpeg = await canvasBlob(canvas, "image/jpeg", .86);
         return { blob: jpeg, fileName: "background-ambient.jpg" };
       }
     } finally {
@@ -890,6 +892,13 @@
       '</div>';
   }
 
+  function speakerToneClass(message, speaker) {
+    var source = String((message && message.speakerId) || (speaker && speaker.id) || (message && message.speakerName) || (speaker && speaker.name) || "");
+    var hash = 0;
+    for (var i = 0; i < source.length; i += 1) hash = ((hash << 5) - hash + source.charCodeAt(i)) | 0;
+    return "speaker-tone-" + (Math.abs(hash) % 6);
+  }
+
   function currentMessageTarget() {
     if (currentMode() === "room") {
       return { type: "room", roomId: (boot.activeRoom && boot.activeRoom.id) || "" };
@@ -952,7 +961,7 @@
     return '<div class="' + rowClass + '" data-msg-id="' + attr(message.id || "") + '" data-speaker-id="' + attr(message.speakerId || "") + '">' +
       (isUser ? '' : avatar(speaker, "", "character")) +
       '<div class="message-wrapper"><article class="message' + (isUser ? ' user' : ' assistant') + (message.error ? ' error' : '') + '">' +
-      (!isUser && mode === "room" ? '<div class="message-speaker">' + h(name) + '</div>' : '') +
+      (!isUser && mode === "room" ? '<div class="message-speaker ' + speakerToneClass(message, speaker) + '">' + h(name) + '</div>' : '') +
       (isEditing ? editForm : '<div class="message-content">' + content + '</div>') + '</article>' +
       '<div class="message-footer"><div class="message-footer-left">' + footerLeft + '</div><div class="message-footer-right">' + footerRight + '</div></div>' +
       '</div>' +
@@ -1047,13 +1056,13 @@
       return '<form class="composer room-composer' + (narration ? ' narration-mode' : '') + '" data-room-composer>' +
         renderComposerMenu("room", disabled) +
         '<textarea name="message" data-keep-enabled="1" placeholder="' + h(placeholder) + '"' + disabled + '>' + h(ui.roomDraft || "") + '</textarea>' +
-        '<button class="send-btn"' + disabled + ' title="发送">➤</button></form>';
+        '<button class="send-btn"' + disabled + ' title="发送"><span class="send-icon">➤</span></button></form>';
     }
     var disabledSingle = !boot.activeCharacter ? ' disabled' : '';
     return '<form class="composer single-composer' + (narration ? ' narration-mode' : '') + '" data-single-composer>' +
       renderComposerMenu("single", disabledSingle) +
       '<textarea name="message" data-keep-enabled="1" placeholder="' + h(boot.activeCharacter ? (narration ? "输入旁白 / 动作 / 时间地点切换" : "输入消息") : "请选择角色") + '"' + disabledSingle + '>' + h(ui.singleDraft || "") + '</textarea>' +
-      '<button class="send-btn"' + disabledSingle + ' title="发送">➤</button></form>';
+      '<button class="send-btn"' + disabledSingle + ' title="发送"><span class="send-icon">➤</span></button></form>';
   }
   function renderCenter() {
     return '<main class="center-chat ' + (currentMode() === "room" ? "room-chat" : "single-chat") + '">' + renderAmbientBackgroundLayer() + '<div class="chat-foreground">' + renderHeader() + '<section class="messages" id="messages">' + renderMessages() + '</section>' + renderComposer() + '</div></main>';
@@ -1278,13 +1287,12 @@
   function renderRoomAmbientSettings() {
     var room = boot.activeRoom || {};
     var hasBg = !!room.ambientBackgroundPath;
-    var preview = hasBg ? '<div class="room-ambient-preview" style="--room-ambient-preview: url(&quot;' + attr(roomAmbientBackgroundUrl(room)) + '&quot;)"></div>' : '<div class="room-ambient-placeholder">未设置房间背景</div>';
-    return '<section class="inspector-section room-ambient-section"><div class="section-head"><span>🌌 房间环境背景</span></div>' +
+    var preview = hasBg ? '<div class="room-ambient-preview" style="--room-ambient-preview: url(&quot;' + attr(roomAmbientBackgroundUrl(room)) + '&quot;)"></div>' : '<div class="room-ambient-placeholder">未设置背景</div>';
+    return '<div class="room-manage-background"><div class="room-manage-subhead"><span>🌌 背景</span><small>聊天区环境图</small></div>' +
       preview +
-      '<p class="field-note">上传后会压缩成低清环境图，只用于聊天区毛玻璃光晕，避免大图切换卡顿。</p>' +
-      '<div class="button-row"><button type="button" class="button" data-upload-room-background>上传背景图</button>' +
+      '<div class="button-row compact room-manage-tools"><button type="button" class="button" data-upload-room-background>上传</button>' +
       '<button type="button" class="button" data-remove-room-background' + (hasBg ? '' : ' disabled') + '>移除</button>' +
-      '<input class="file-hidden" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" data-room-background-input></div></section>';
+      '<input class="file-hidden" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" data-room-background-input></div></div>';
   }
 
   function renderRoomManage() {
@@ -1305,6 +1313,7 @@
     return '<div class="room-manage-section' + (expanded ? ' open' : '') + '">' +
       '<button type="button" class="room-manage-summary" data-toggle-room-manage><span>🛠️ 房间管理</span><span class="room-manage-caret">▾</span></button>' +
       '<div class="room-manage-drawer"><div class="room-manage-inner"><div class="room-manage-grid">' + grid + '</div>' + addForm +
+      renderRoomAmbientSettings() +
       '<button type="button" class="button danger room-delete-btn' + deleteClass + '" data-delete-room-confirm="' + attr(room.id) + '">' + h(deleteText) + '</button></div></div></div>';
   }
   function renderRoomStatusBoard() {
@@ -1337,7 +1346,6 @@
     var memberCount = (boot.roomMembers || []).length;
     return '<aside class="right-inspector"><div data-dock-content="room">' +
       '<section class="inspector-section room-rename-section"><div class="room-rename-top"><span class="room-rename-kicker">🏠 房间</span><span class="room-rename-count">' + h(memberCount) + ' 人</span></div><form class="room-rename-form" data-rename-room><input type="hidden" name="roomId" value="' + attr(room.id) + '"><input class="room-rename-input" data-room-rename-input name="name" value="' + attr(roomTitle(room)) + '" maxlength="60" placeholder="输入房间名" title="点击编辑房间名，按 Enter 保存"></form></section>' +
-      renderRoomAmbientSettings() +
       '<section class="inspector-section room-manage-card">' + renderRoomManage() + '</section>' +
       '<section class="inspector-section room-flow-section"><div class="mode-row"><span>发言模式</span><div class="segmented" data-room-mode-buttons><button class="' + (mode === 'free' ? 'active' : '') + '" data-set-room-mode="free">自由</button><button class="' + (mode === 'round_robin' ? 'active' : '') + '" data-set-room-mode="round_robin">轮流</button><button class="' + (mode === 'called' ? 'active' : '') + '" data-set-room-mode="called">点名</button></div></div>' + renderRoomStatusBoard() + '</section>' +
       '<section class="inspector-section member-console"><div class="section-head"><span>👥 成员 (' + h(memberCount) + ')</span></div><div class="member-list">' + renderMembers() + '</div></section></div></aside>';
@@ -1479,10 +1487,17 @@
     return '<div class="modal-backdrop"><div class="modal-card modal-card-' + attr(modal.type || "default") + '"><div class="modal-head"><h2>' + h(title) + '</h2><button class="modal-close" data-close-modal>×</button></div>' + body + '</div></div>';
   }
 
+  function renderSideDockToggles() {
+    return '<button type="button" class="sidebar-toggle sidebar-toggle-left' + (ui.leftDockOpen ? ' open' : '') + '" data-toggle-left-dock title="' + (ui.leftDockOpen ? '隐藏左侧栏' : '显示左侧栏') + '">' + (ui.leftDockOpen ? '‹' : '☰') + '</button>' +
+      '<button type="button" class="sidebar-toggle sidebar-toggle-right' + (ui.rightDockOpen ? ' open' : '') + '" data-toggle-right-dock title="' + (ui.rightDockOpen ? '隐藏右侧栏' : '显示右侧栏') + '">' + (ui.rightDockOpen ? '›' : '☰') + '</button>';
+  }
   function renderShell() {
     if (isWidget) return '<div class="widget-shell">' + renderCenter() + '</div>';
-    return '<div class="tavern-shell left-open right-open" data-dock="' + attr(ui.tab) + '">' +
-      '<div class="left-wing">' + renderLeftDrawer() + renderNavRail() + '</div>' + renderCenter() + '<div class="right-wing">' + renderRightInspector() + '</div>' + renderModal() + '</div>';
+    return '<div class="tavern-shell ' + (ui.leftDockOpen ? 'left-open' : 'left-closed') + ' ' + (ui.rightDockOpen ? 'right-open' : 'right-closed') + '" data-dock="' + attr(ui.tab) + '">' +
+      (ui.leftDockOpen ? '<div class="left-wing">' + renderLeftDrawer() + renderNavRail() + '</div>' : '') +
+      renderCenter() +
+      (ui.rightDockOpen ? '<div class="right-wing">' + renderRightInspector() + '</div>' : '') +
+      renderSideDockToggles() + renderModal() + '</div>';
   }
   function render() {
     applyDensity();
@@ -1810,6 +1825,12 @@
     ensureFloatingDismissBound();
     app.querySelectorAll("[data-tab]").forEach(function(btn){
       btn.addEventListener("click", function(){ ui.tab = btn.dataset.tab; ui.charMenu = false; if (ui.tab === "settings") ui.settingsPanel = "general"; if (ui.tab === "single") ui.inspector = "character"; render(); });
+    });
+    app.querySelectorAll("[data-toggle-left-dock]").forEach(function(btn){
+      btn.addEventListener("click", function(){ ui.leftDockOpen = !ui.leftDockOpen; render(); });
+    });
+    app.querySelectorAll("[data-toggle-right-dock]").forEach(function(btn){
+      btn.addEventListener("click", function(){ ui.rightDockOpen = !ui.rightDockOpen; render(); });
     });
     app.querySelectorAll("[data-settings-toggle]").forEach(function(btn){
       btn.addEventListener("click", function(){
