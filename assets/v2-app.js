@@ -2307,8 +2307,8 @@
       var bookId = btn.dataset.exportWorldBookBook;
       var book = worldBookById(bookId);
       if (!book) return;
-      triggerWorldBookExportDownload(bookId, "hana-world-book-" + safeFileName(book.name || book.id, "world-book") + ".json");
-      ui.worldBookExportStatus = "已请求导出《" + (book.name || "世界书") + "》，请查看 Hana / 浏览器下载目录。";
+      downloadJson("hana-world-book-" + safeFileName(book.name || book.id, "world-book") + "-" + Date.now() + ".json", buildWorldBookExportPayload(bookId));
+      ui.worldBookExportStatus = "已导出《" + (book.name || "世界书") + "》。";
       render();
     }); });
 
@@ -2316,8 +2316,8 @@
       var btn = app.querySelector("[data-export-world-book-all]");
       if (btn) btn.addEventListener("click", function(e){
         e.preventDefault();
-        triggerWorldBookExportDownload("", "hana-world-book-export.json");
-        ui.worldBookExportStatus = "已请求导出全库，请查看 Hana / 浏览器下载目录。";
+        downloadJson("hana-world-book-export-" + Date.now() + ".json", buildWorldBookExportPayload());
+        ui.worldBookExportStatus = "已导出全库。";
         render();
       });
     })();
