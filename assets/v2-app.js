@@ -1494,9 +1494,9 @@
   function renderShell() {
     if (isWidget) return '<div class="widget-shell">' + renderCenter() + '</div>';
     return '<div class="tavern-shell ' + (ui.leftDockOpen ? 'left-open' : 'left-closed') + ' ' + (ui.rightDockOpen ? 'right-open' : 'right-closed') + '" data-dock="' + attr(ui.tab) + '">' +
-      (ui.leftDockOpen ? '<div class="left-wing">' + renderLeftDrawer() + renderNavRail() + '</div>' : '') +
+      '<div class="left-wing">' + renderLeftDrawer() + renderNavRail() + '</div>' +
       renderCenter() +
-      (ui.rightDockOpen ? '<div class="right-wing">' + renderRightInspector() + '</div>' : '') +
+      '<div class="right-wing">' + renderRightInspector() + '</div>' +
       renderSideDockToggles() + renderModal() + '</div>';
   }
   function render() {
