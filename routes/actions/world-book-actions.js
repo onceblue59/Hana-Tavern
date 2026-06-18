@@ -72,8 +72,9 @@ function parseJsonField(value, fallback = null) {
 
 function worldBookAssistantMaxTokens(settings = {}, attempt = 0) {
   const configured = Math.floor(Number(settings.maxTokens) || 0);
-  const base = Math.max(3600, configured || 3600);
-  return Math.min(8000, attempt > 0 ? Math.max(base, 5600) : base);
+  const min = attempt > 0 ? 30000 : 3600;
+  const max = attempt > 0 ? 50000 : 30000;
+  return Math.min(max, Math.max(min, configured));
 }
 
 function isEmptyModelError(error) {
