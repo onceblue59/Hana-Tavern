@@ -327,6 +327,44 @@ function makeMessages(count, prefix = "消息") {
   console.log("  maybeAutoSummarizeRoom empty response skips quietly: ok");
 }
 
+
+// ── context summary sampler: uses Hana sampleText route with dedicated token budget and retry ──
+{
+  const baseCtx = await createTestCtx();
+  const sampleCalls = [];
+  const ctx = {
+    ...baseCtx,
+    sampleText: async (prompt, options) => {
+      sampleCalls.push({ prompt, options });
+      return sampleCalls.length === 1 ? "" : "采样概要：第二次成功。";
+    }
+  };
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "采样概要角色", prompt: "测试" }, ctx);
+  const chat = await createChat(character, ctx);
+  const settings = await writeSettings({
+    baseUrl: "https://api.test/v1/",
+    model: "summary-model",
+    maxTokens: 123,
+    recentMessageLimit: 4,
+    autoSummaryMessageThreshold: 20
+  }, ctx);
+  await writeChat({
+    ...chat,
+    contextMemory: { storySummary: "旧概要：采样路径测试。" },
+    messages: makeMessages(20, "采样路径")
+  }, ctx);
+  const current = await getChat(chat.id, ctx);
+  const result = await maybeAutoSummarizeChat(current, settings, ctx);
+  assert.equal(result.skipped, false);
+  assert.equal(sampleCalls.length, 2, "empty sampleText response should retry once");
+  assert.equal(sampleCalls[0].options.maxTokens, 30000, "summary must not reuse chat maxTokens");
+  assert.equal(sampleCalls[1].options.maxTokens, 50000, "summary retry uses larger dedicated budget");
+  const saved = await getChat(chat.id, ctx);
+  assert.equal(saved.contextMemory.storySummary, "采样概要：第二次成功。");
+  console.log("  context summary sampleText route + dedicated token budget: ok");
+}
+
 // ── writeSettings: 0 disables automatic summary ──
 {
   const ctx = await createTestCtx();

@@ -236,7 +236,8 @@ export async function handleSettingsAction(action, body, ctx = {}) {
         nameMap,
         settings,
         scopeLabel: `房间“${room.name || room.title || "群聊房间"}”`,
-        startIndex
+        startIndex,
+        ctx
       }, contextMemory.storySummary);
       if (!summary.summarized) {
         return {
@@ -288,7 +289,8 @@ export async function handleSettingsAction(action, body, ctx = {}) {
         nameMap: {},
         settings,
         scopeLabel: `单聊“${chat.title || chat.characterName || "当前聊天"}”`,
-        startIndex
+        startIndex,
+        ctx
       }, contextMemory.storySummary);
       if (!summary.summarized) {
         return {

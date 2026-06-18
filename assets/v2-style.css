@@ -168,7 +168,7 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
   pointer-events: none;
 }
 .center-chat.single-chat, .center-chat.room-chat { grid-template-rows: var(--single-chat-header-height) minmax(0,1fr) auto; }
-.chat-header { height: var(--chat-header-height); display: grid; grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr); align-items: center; padding: 0 18px; border-bottom: 1px solid var(--line-soft); background: rgba(10,10,16,.36); }
+.chat-header { position: relative; z-index: 16; height: var(--chat-header-height); display: grid; grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr); align-items: center; padding: 0 18px; border-bottom: 1px solid var(--line-soft); background: rgba(10,10,16,.82); backdrop-filter: blur(18px); box-shadow: 0 8px 18px rgba(0,0,0,.22); overflow: visible; }
 .single-chat .chat-header, .room-chat .chat-header { height: var(--single-chat-header-height); }
 .single-chat .header-left { min-width: var(--single-header-avatar-size); }
 .single-chat .header-left .avatar { width: var(--single-header-avatar-size); height: var(--single-header-avatar-size); font-size: 22px; box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .36), 0 0 18px rgba(var(--accent-rgb), .18); }
@@ -193,7 +193,7 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
 .avatar-stack-item:first-child { margin-left: 0; }
 .avatar-stack-item.active .avatar { box-shadow: 0 0 0 2px #57d6c2, 0 0 16px rgba(87,214,194,.25); }
 
-.messages { min-height: 0; overflow-y: auto; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 12px; font-family: var(--chat-font-family); font-size: var(--chat-font-size); }
+.messages { position: relative; z-index: 1; min-height: 0; overflow-y: auto; padding: 18px 18px 18px; display: flex; flex-direction: column; gap: 12px; font-family: var(--chat-font-family); font-size: var(--chat-font-size); isolation: isolate; }
 .message-row { display: flex; gap: 10px; align-items: flex-start; max-width: min(980px, 92%); }
 .message-row.assistant { align-self: flex-start; }
 .message-row.user { align-self: flex-end; flex-direction: row; max-width: min(680px, 82%); }
