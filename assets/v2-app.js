@@ -1220,7 +1220,7 @@
       (exportOpen ? '<div class="character-export-menu"><button type="button" data-export-character-file="' + attr(ch.id) + '" data-export-format="json">导出 JSON 文件</button><button type="button" data-export-character-file="' + attr(ch.id) + '" data-export-format="png">导出 PNG 文件</button></div>' + exportStatus : '') + '</div>' : '';
     return '<section class="inspector-section character-editor"><form ' + actionAttr + '>' +
       '<div class="editor-title-row">' + (isNew ? '<div class="avatar large initial">?</div>' : avatar(ch, "large", "character")) + '<strong>' + h(title) + '</strong></div>' +
-      '<div class="editor-upload-row"><label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="avatarFile" accept="image/*"></label>' + exportInline + '</div>' + hidden +
+      '<div class="editor-upload-row"><label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="avatarFile" accept="image/png"></label>' + exportInline + '</div>' + hidden +
       '<label>名称<input name="name" value="' + attr(ch.name || '') + '"></label>' +
       fold('你在ta眼中的身份', '<textarea name="userIdentity" placeholder="例如：学长、长官、主人、同事……">' + h(ch.userIdentity || '') + '</textarea>', false) +
       fold('人设', '<textarea name="prompt">' + h(ch.prompt || '') + '</textarea>', true) +
