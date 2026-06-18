@@ -373,7 +373,7 @@
     var mode = currentMode();
     if (mode === "room") return roomAmbientBackgroundUrl(boot.activeRoom);
     if (!boot.activeCharacter) return "";
-    return backgroundUrl(boot.activeCharacter) || avatarUrl(boot.activeCharacter, "character");
+    return avatarUrl(boot.activeCharacter, "character");
   }
   function renderGlobalAmbientLayer() {
     var src = ambientBackgroundUrl();
@@ -381,7 +381,9 @@
     return '<div class="global-ambient-layer" aria-hidden="true"' + style + '></div>';
   }
   function renderAmbientBackgroundLayer() {
-    return '<div class="chat-ambient-backdrop" aria-hidden="true"></div>';
+    var src = ambientBackgroundUrl();
+    var style = src ? ' style="--chat-bg:url(' + attr(src) + ')"' : '';
+    return '<div class="chat-ambient-backdrop" aria-hidden="true"' + style + '></div>';
   }
   function avatar(entity, cls, kind) {
     entity = entity || {};
