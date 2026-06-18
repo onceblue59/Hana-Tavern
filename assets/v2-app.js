@@ -1519,7 +1519,26 @@
       '<div class="right-wing">' + renderRightInspector() + '</div>' +
       renderSideDockToggles() + renderModal() + '</div>';
   }
+  function capturePanelScroll() {
+    if (!app) return null;
+    var left = app.querySelector(".left-drawer > [data-dock-content]");
+    var right = app.querySelector(".right-inspector > [data-dock-content]");
+    return {
+      leftKey: left ? left.getAttribute("data-dock-content") : "",
+      leftTop: left ? left.scrollTop : 0,
+      rightKey: right ? right.getAttribute("data-dock-content") : "",
+      rightTop: right ? right.scrollTop : 0
+    };
+  }
+  function restorePanelScroll(state) {
+    if (!app || !state) return;
+    var left = app.querySelector(".left-drawer > [data-dock-content]");
+    if (left && state.leftKey && left.getAttribute("data-dock-content") === state.leftKey) left.scrollTop = state.leftTop || 0;
+    var right = app.querySelector(".right-inspector > [data-dock-content]");
+    if (right && state.rightKey && right.getAttribute("data-dock-content") === state.rightKey) right.scrollTop = state.rightTop || 0;
+  }
   function render() {
+    var panelScroll = capturePanelScroll();
     applyDensity();
     if (!app) return;
     app.innerHTML = renderShell();
@@ -1528,6 +1547,7 @@
       if (dock) dock.insertAdjacentHTML("afterbegin", '<div class="error-banner">' + h(ui.error) + '</div>');
     }
     bind();
+    restorePanelScroll(panelScroll);
     scrollDown(false);
     if (ui.busy) setBusy(true);
   }
@@ -2505,7 +2525,17 @@
       if (btn) btn.addEventListener("click", function(e){ var f = e.currentTarget.closest("form"); if (!f) return; var fd = new FormData(f); run(async function(){ mergeActionState(await pageAction("refresh-models", fd)); await reload(); ui.modal = { type: "model" }; }); });
     })();
 
-    app.querySelectorAll("[data-toggle-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("toggle-dialogue-rule", { ruleId: btn.dataset.toggleDialogueRule })); await reload(); }); }); });
+    app.querySelectorAll("[data-toggle-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(e){
+      e.preventDefault();
+      e.stopPropagation();
+      var id = btn.dataset.toggleDialogueRule;
+      btn.classList.toggle("on");
+      runSoft(async function(){
+        mergeActionState(await pageAction("toggle-dialogue-rule", { ruleId: id }));
+        var rule = ((boot.settings && boot.settings.dialogueRules) || []).find(function(r){ return String(r.id) === String(id); });
+        if (rule) btn.classList.toggle("on", rule.enabled !== false);
+      });
+    }); });
     app.querySelectorAll("[data-delete-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("delete-dialogue-rule", { ruleId: btn.dataset.deleteDialogueRule })); await reload(); }); }); });
     app.querySelectorAll("[data-edit-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.modal = { type: "dialogue-rule", id: btn.dataset.editDialogueRule }; render(); }); });
     var openDialogue = app.querySelector("[data-open-dialogue-rule]");
@@ -2530,7 +2560,17 @@
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); var action = fd.get("ruleId") ? "update-dialogue-rule" : "add-dialogue-rule"; run(async function(){ mergeActionState(await pageAction(action, fd)); ui.modal = null; await reload(); }); });
     })();
 
-    app.querySelectorAll("[data-toggle-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("toggle-regex-rule", { ruleId: btn.dataset.toggleRegexRule })); await reload(); }); }); });
+    app.querySelectorAll("[data-toggle-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(e){
+      e.preventDefault();
+      e.stopPropagation();
+      var id = btn.dataset.toggleRegexRule;
+      btn.classList.toggle("on");
+      runSoft(async function(){
+        mergeActionState(await pageAction("toggle-regex-rule", { ruleId: id }));
+        var rule = ((boot.settings && boot.settings.regexRules) || []).find(function(r){ return String(r.id) === String(id); });
+        if (rule) btn.classList.toggle("on", rule.enabled !== false);
+      });
+    }); });
     app.querySelectorAll("[data-delete-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("delete-regex-rule", { ruleId: btn.dataset.deleteRegexRule })); await reload(); }); }); });
     app.querySelectorAll("[data-edit-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.modal = { type: "regex-rule", id: btn.dataset.editRegexRule }; render(); }); });
     var openRegex = app.querySelector("[data-open-regex-rule]");

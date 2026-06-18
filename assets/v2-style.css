@@ -1367,3 +1367,75 @@ input, textarea, select,
   content: none !important;
   display: none !important;
 }
+
+/* P0.4 interaction polish: keep composer menu above bubbles, preserve rule-list layout width,
+   and make AI bubbles visibly glassy without raising overall light level. */
+.composer {
+  position: relative !important;
+  z-index: 64 !important;
+  overflow: visible !important;
+}
+.composer-tools {
+  position: relative !important;
+  z-index: 66 !important;
+  overflow: visible !important;
+}
+.composer-popup {
+  z-index: 180 !important;
+  background:
+    radial-gradient(circle at 18% 0%, rgba(151,114,255,.16), transparent 42%),
+    linear-gradient(180deg, rgba(27,24,46,.96), rgba(13,12,24,.94)) !important;
+  backdrop-filter: blur(18px) saturate(1.16) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.16) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.075),
+    0 20px 46px rgba(0,0,0,.46) !important;
+}
+.left-drawer > [data-dock-content],
+.right-inspector > [data-dock-content],
+.modal-card {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(190,178,255,.36) rgba(255,255,255,.035);
+}
+.left-drawer > [data-dock-content] {
+  scrollbar-gutter: stable;
+}
+.left-drawer > [data-dock-content]::-webkit-scrollbar,
+.right-inspector > [data-dock-content]::-webkit-scrollbar,
+.modal-card::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.left-drawer > [data-dock-content]::-webkit-scrollbar-track,
+.right-inspector > [data-dock-content]::-webkit-scrollbar-track,
+.modal-card::-webkit-scrollbar-track {
+  background: rgba(255,255,255,.025);
+}
+.left-drawer > [data-dock-content]::-webkit-scrollbar-thumb,
+.right-inspector > [data-dock-content]::-webkit-scrollbar-thumb,
+.modal-card::-webkit-scrollbar-thumb {
+  background: rgba(190,178,255,.32);
+  border-radius: 999px;
+}
+.message:not(.user):not(.error) {
+  background:
+    radial-gradient(circle at 18% 0%, rgba(168,138,255,.13), transparent 42%),
+    linear-gradient(180deg, rgba(28,26,45,.70), rgba(15,14,26,.66)) !important;
+  border-color: rgba(226,216,255,.21) !important;
+  backdrop-filter: blur(12px) saturate(1.14) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(1.14) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.075),
+    inset 0 -1px 0 rgba(255,255,255,.018),
+    0 16px 36px rgba(0,0,0,.28),
+    0 0 18px rgba(var(--accent-rgb), .045) !important;
+}
+.message-row.assistant .message:hover,
+.message:not(.user):not(.error):hover {
+  border-color: rgba(226,216,255,.27) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.088),
+    inset 0 -1px 0 rgba(255,255,255,.022),
+    0 18px 40px rgba(0,0,0,.30),
+    0 0 24px rgba(var(--accent-rgb), .060) !important;
+}
