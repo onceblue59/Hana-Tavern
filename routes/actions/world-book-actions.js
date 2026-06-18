@@ -70,23 +70,65 @@ function parseJsonField(value, fallback = null) {
   try { return JSON.parse(raw); } catch { throw new Error("世界书草稿 JSON 无效。"); }
 }
 
-async function callWorldBookAssistant(messages = [], settings = {}, ctx = {}) {
+function worldBookAssistantMaxTokens(settings = {}, attempt = 0) {
+  const configured = Math.floor(Number(settings.maxTokens) || 0);
+  const base = Math.max(3600, configured || 3600);
+  return Math.min(8000, attempt > 0 ? Math.max(base, 5600) : base);
+}
+
+function isEmptyModelError(error) {
+  const text = String(error?.message || error || "");
+  return /模型返回为空|returned empty|empty content|没有返回/i.test(text);
+}
+
+function withWorldBookRetryInstruction(messages = []) {
+  return [
+    ...messages,
+    {
+      role: "user",
+      content: [
+        "上一次响应没有可解析正文。请立刻重新输出最终 JSON 正文。",
+        "不要输出推理过程、思考、解释、Markdown 或代码块。",
+        "必须从 { 开始，以 } 结束，并包含 book 与 entries 字段。"
+      ].join("\n")
+    }
+  ];
+}
+
+async function callWorldBookAssistantOnce(messages = [], settings = {}, ctx = {}, attempt = 0) {
+  const assistantSettings = {
+    ...settings,
+    temperature: Math.min(0.45, Number(settings.temperature) || 0.25),
+    topP: Math.min(0.92, Number(settings.topP) || 0.9),
+    frequencyPenalty: Math.min(0.1, Number(settings.frequencyPenalty) || 0),
+    maxTokens: worldBookAssistantMaxTokens(settings, attempt)
+  };
+  let result = "";
   if (typeof ctx.sampleText === "function") {
     const prompt = messages.map((message) => `${message.role === "system" ? "System" : "User"}:\n${message.content}`).join("\n\n");
-    return String(await ctx.sampleText(prompt, {
-      model: settings.model || undefined,
-      temperature: Math.min(0.7, Number(settings.temperature) || 0.35),
-      topP: settings.topP ?? 0.9,
-      frequencyPenalty: settings.frequencyPenalty ?? 0.1,
-      maxTokens: Math.max(1200, Math.min(3000, Number(settings.maxTokens) || 1800))
+    result = String(await ctx.sampleText(prompt, {
+      model: assistantSettings.model || undefined,
+      temperature: assistantSettings.temperature,
+      topP: assistantSettings.topP,
+      frequencyPenalty: assistantSettings.frequencyPenalty,
+      maxTokens: assistantSettings.maxTokens
     }) || "").trim();
+  } else {
+    const { callModelAPI } = await import("../../lib/reply-service.js");
+    result = await callModelAPI(messages, assistantSettings);
   }
-  const { callModelAPI } = await import("../../lib/reply-service.js");
-  return callModelAPI(messages, {
-    ...settings,
-    temperature: Math.min(0.7, Number(settings.temperature) || 0.35),
-    maxTokens: Math.max(1200, Math.min(3000, Number(settings.maxTokens) || 1800))
-  });
+  if (!result) throw new Error("模型返回为空");
+  return String(result).trim();
+}
+
+async function callWorldBookAssistant(messages = [], settings = {}, ctx = {}) {
+  try {
+    return await callWorldBookAssistantOnce(messages, settings, ctx, 0);
+  } catch (error) {
+    if (!isEmptyModelError(error)) throw error;
+    const retryMessages = withWorldBookRetryInstruction(messages);
+    return callWorldBookAssistantOnce(retryMessages, settings, ctx, 1);
+  }
 }
 
 async function buildAssistantDraft(body, ctx = {}) {
@@ -135,16 +177,7 @@ async function saveAssistantDraft(body, ctx = {}) {
     }, ctx));
   }
 
-  const loadAfterSave = field(body, "loadAfterSave") !== "0";
-  if (loadAfterSave) {
-    const target = await currentWorldBookTarget(ctx);
-    if (target.type === "room" ? target.room?.id : target.chat?.id) {
-      const current = normalizeLoadedWorldBookIds(target.loadedWorldBookIds || []);
-      if (!current.includes(book.id)) await writeLoadedWorldBookIds(target, [...current, book.id], ctx);
-    }
-  }
-
-  return { book, savedEntries, loadedAfterSave: loadAfterSave };
+  return { book, savedEntries, loadedAfterSave: false };
 }
 
 function sessionFromState(state = {}) {
@@ -284,17 +317,7 @@ export async function handleWorldBookAction(action, body, ctx = {}) {
   if (action === "import-world-book") {
     const rawJson = field(body, "worldBookJson") || field(body, "importJson") || field(body, "json");
     const imported = await importWorldBookPayload(rawJson, ctx);
-    const loadAfterImport = field(body, "loadAfterImport") !== "0";
-    if (loadAfterImport) {
-      const target = await currentWorldBookTarget(ctx);
-      const current = normalizeLoadedWorldBookIds(target.loadedWorldBookIds || []);
-      const next = [...current];
-      for (const book of imported.importedBooks || []) {
-        if (book?.id && !next.includes(book.id)) next.push(book.id);
-      }
-      if (next.length !== current.length) await writeLoadedWorldBookIds(target, next, ctx);
-    }
-    return { type: "ajax-ok", data: { ...(await actionPayload(ctx)), worldBookImportResult: { ...imported, loadedAfterImport: loadAfterImport } } };
+    return { type: "ajax-ok", data: { ...(await actionPayload(ctx)), worldBookImportResult: { ...imported, loadedAfterImport: false } } };
   }
 
   if (action === "toggle-loaded-world-book") {

@@ -197,6 +197,25 @@ const assistMessages = buildWorldBookAssistMessages({
 assert.equal(assistMessages.length, 2, "assistant draft prompt uses system/user messages");
 assert.ok(assistMessages[0].content.includes("只输出严格 JSON"), "assistant draft prompt demands strict JSON");
 
+let retrySampleCalls = 0;
+const retryCtx = { ...ctx, sampleText: async (prompt, options = {}) => {
+  retrySampleCalls += 1;
+  assert.equal(options.maxTokens >= 3600, true, "world-book assistant uses expanded max token budget");
+  return retrySampleCalls === 1 ? "" : JSON.stringify({
+    book: { name: "重试世界书", description: "空响应重试" },
+    entries: [{ title: "重试条目", content: "第二次模型响应返回有效 JSON。", activationMode: "always", priority: 10 }]
+  });
+} };
+const retryDraftResult = await handleAction({
+  action: "draft-world-book-from-text",
+  ajax: "1",
+  bookName: "重试世界书",
+  sourceText: "第一次空响应后应自动重试。"
+}, retryCtx);
+assert.equal(retryDraftResult.type, "ajax-ok", "AI 拆分空响应会自动重试一次");
+assert.equal(retrySampleCalls, 2, "empty world-book assistant response triggers one retry");
+assert.equal(retryDraftResult.data.worldBookDraft.entries.length, 1, "retry response is parsed into draft entries");
+
 const parsedDraft = parseWorldBookAssistDraftText('```json\n{"book":{"name":"雨夜事件世界书","description":"雨夜委托 DLC"},"entries":[{"title":"雨夜总纲","content":"雨夜委托发生在黑猫酒馆。","activationMode":"always","priority":30},{"title":"银色钥匙","content":"银色钥匙由老板娘保管。","keywords":["银色钥匙","钥匙"],"activationMode":"keyword"}]}\n```');
 assert.equal(parsedDraft.entries.length, 2, "assistant draft parser accepts fenced JSON");
 assert.equal(normalizeWorldBookAssistDraft(parsedDraft).entries[1].keywords.includes("钥匙"), true);
@@ -231,7 +250,8 @@ const assistedBookId = assistSaveResult.data.worldBookDraftSaved.book.id;
 assert.ok(assistedBookId, "saving assistant draft creates a book");
 assert.equal(assistSaveResult.data.worldBookDraftSaved.savedEntries.length, 2, "saving assistant draft creates entries");
 const chatAfterAssistSave = await getChat(chat.id, ctx);
-assert.equal(chatAfterAssistSave.loadedWorldBookIds.includes(assistedBookId), true, "assistant-created world book can be loaded into current chat");
+assert.equal(chatAfterAssistSave.loadedWorldBookIds.includes(assistedBookId), false, "assistant-created world book is saved to library only until manually loaded");
+assert.equal(assistSaveResult.data.worldBookDraftSaved.loadedAfterSave, false, "assistant draft save no longer auto-loads into current chat");
 assert.equal("worldBookIds" in await getCharacter(character.id, ctx), false, "assistant-created DLC must still not mutate character card");
 
 
@@ -255,7 +275,8 @@ assert.equal(importActionResult.data.worldBookImportResult.importedEntryCount, 2
 const importedCyberBook = importActionResult.data.worldBookImportResult.importedBooks[0];
 assert.ok(importedCyberBook.id, "import action returns imported book id");
 const chatAfterImportAction = await getChat(chat.id, ctx);
-assert.equal(chatAfterImportAction.loadedWorldBookIds.includes(importedCyberBook.id), true, "imported world book can auto-load into current chat");
+assert.equal(chatAfterImportAction.loadedWorldBookIds.includes(importedCyberBook.id), false, "imported world book is saved to library only until manually loaded");
+assert.equal(importActionResult.data.worldBookImportResult.loadedAfterImport, false, "world-book import no longer auto-loads into current chat");
 assert.equal("worldBookIds" in await getCharacter(character.id, ctx), false, "importing world books must not mutate character card");
 
 delete ctx.sampleText;

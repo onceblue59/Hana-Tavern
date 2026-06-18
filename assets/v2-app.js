@@ -848,8 +848,8 @@
       '<div class="two-col"><label>保存目标<select name="bookId">' + options + '</select></label><label>新书名称<input name="bookName" maxlength="80" placeholder="新建时可填，例如：黑猫酒馆世界书"></label></div>' +
       '<label>新书说明<input name="description" maxlength="160" placeholder="新建时可填；追加到已有世界书可留空"></label>' +
       '<label>待拆分设定<textarea name="sourceText" placeholder="粘贴世界观、地点规则、组织设定、角色 DLC 剧情、过往经历、秘密伏笔等。AI 只会先生成草稿，不会直接写入世界书。">' + h(sourceText) + '</textarea></label>' +
-      '<div class="two-col"><label>最多条目<input name="maxEntries" type="number" min="1" max="24" value="12"></label><label>保存后加载<select name="loadAfterSave"><option value="1" selected>保存草稿时自动加载到当前聊天/房间</option><option value="0">只保存到世界书库</option></select></label></div>' +
-      '<p class="field-note">AI 会把素材拆成一本可加载世界书和若干条目；常驻条目用于总纲/主场景，关键词条目用于地点、组织、秘密、角色 DLC 经历等按需触发内容。</p>' +
+      '<div class="two-col"><label>最多条目<input name="maxEntries" type="number" min="1" max="24" value="12"></label><label>保存位置<input value="只保存到世界书库" readonly></label></div>' +
+      '<p class="field-note">AI 会把素材拆成一本世界书和若干条目；保存后只进入世界书库，需要使用时再从当前聊天/房间 Header 手动加载。</p>' +
       '<div class="button-row"><button class="button primary">AI 拆分预览</button></div>' +
       '</form>';
   }
@@ -862,7 +862,7 @@
       var modeLabel = entry.activationMode === 'always' ? '常驻' : '关键词';
       return '<article class="world-book-draft-card"><div class="world-book-card-head"><strong>' + h(entry.title || '未命名条目') + '</strong><span>' + h(modeLabel) + ' · P' + h(entry.priority == null ? 100 : entry.priority) + '</span></div><p>' + h(worldBookPreview(entry)) + '</p>' + keywords + '</article>';
     }).join("") || '<div class="empty slim">草稿没有可保存条目。</div>';
-    return '<div class="world-book-draft-preview"><div class="context-summary-meter"><strong>' + h(draft.book.name || 'AI 世界书草稿') + '</strong><span>' + h(draft.book.description || 'AI 生成草稿，保存前可以人工检查。') + ' · ' + h(entries.length) + ' 条</span></div><div class="world-book-draft-list">' + cards + '</div><div class="button-row"><button type="button" class="button primary" data-save-world-book-draft>保存并加载草稿</button><button type="button" class="button" data-clear-world-book-draft>清空草稿</button></div></div>';
+    return '<div class="world-book-draft-preview"><div class="context-summary-meter"><strong>' + h(draft.book.name || 'AI 世界书草稿') + '</strong><span>' + h(draft.book.description || 'AI 生成草稿，保存前可以人工检查。') + ' · ' + h(entries.length) + ' 条</span></div><div class="world-book-draft-list">' + cards + '</div><div class="button-row"><button type="button" class="button primary" data-save-world-book-draft>保存到世界书库</button><button type="button" class="button" data-clear-world-book-draft>清空草稿</button></div></div>';
   }
 
 
@@ -889,7 +889,7 @@
     return '<div class="world-book-io-tools compact">' +
       '<div class="button-row"><button type="button" class="button" data-export-world-book-all>导出全库</button><button type="button" class="button" data-export-world-book-current' + (!selectedBook ? ' disabled' : '') + '>导出当前书</button><button type="button" class="button" data-import-world-book>导入 JSON</button><button type="button" class="button" data-open-world-book-assist>AI 拆分</button></div>' +
       '<input type="file" accept=".json,.txt,application/json,text/plain" data-world-book-import-input hidden>' +
-      '<label class="world-book-inline-load">导入后<select data-world-book-import-load><option value="1" selected>自动加载到当前聊天/房间</option><option value="0">只导入到书库</option></select></label>' +
+      '<div class="world-book-inline-load muted">导入后只保存到世界书库，需要使用时再从当前聊天/房间 Header 手动加载。</div>' +
       '<p class="field-note">导入只会创建世界书和条目，不会写入角色卡。</p>' +
       '</div>';
   }
@@ -1436,7 +1436,7 @@
       title = "📖 世界书库";
       if (view === "assist") {
         body = '<div class="world-book-modal compact"><div class="world-book-toolbar"><button type="button" class="small-btn" data-world-book-back-library>← 返回书库</button><span>AI 拆分会先生成草稿，确认后才保存。</span></div>' +
-          '<section class="world-book-section"><div class="context-section-head"><strong>AI 辅助拆分</strong><span>保存到书库，可选自动加载</span></div>' + renderWorldBookAssistForm(selectedBookId) + renderWorldBookAssistDraft(modal.worldBookDraft) + '</section></div>';
+          '<section class="world-book-section"><div class="context-section-head"><strong>AI 辅助拆分</strong><span>保存到书库，手动加载</span></div>' + renderWorldBookAssistForm(selectedBookId) + renderWorldBookAssistDraft(modal.worldBookDraft) + '</section></div>';
       } else if (view === "book" && selectedBook) {
         body = '<div class="world-book-modal compact"><div class="world-book-toolbar"><button type="button" class="small-btn" data-world-book-back-library>← 返回书库</button><span>当前编辑：' + h(selectedBook.name || "未命名世界书") + '</span></div>' +
           '<section class="world-book-section"><div class="context-section-head"><strong>' + h(selectedBook.name || "未命名世界书") + '</strong><span>紧凑条目列表</span></div>' +
@@ -2254,8 +2254,7 @@
             view: "assist",
             selectedBookId: (draft && draft.book && draft.book.id) || String(fd.get("bookId") || selectedWorldBookId()),
             worldBookDraft: draft,
-            assistSourceText: String(fd.get("sourceText") || ""),
-            assistLoadAfterSave: String(fd.get("loadAfterSave") || "1")
+            assistSourceText: String(fd.get("sourceText") || "")
           };
           render();
         });
@@ -2271,7 +2270,7 @@
           var fd = new FormData();
           fd.set("draftJson", JSON.stringify(modal.worldBookDraft));
           if (modal.worldBookDraft.book && modal.worldBookDraft.book.id) fd.set("bookId", modal.worldBookDraft.book.id);
-          fd.set("loadAfterSave", modal.assistLoadAfterSave === "0" ? "0" : "1");
+          fd.set("loadAfterSave", "0");
           var data = await pageAction("save-world-book-draft", fd);
           mergeActionState(data);
           var saved = data.actionData && data.actionData.worldBookDraftSaved;
@@ -2317,9 +2316,8 @@
           if (!input.files || !input.files[0]) return;
           run(async function(){
             var fd = new FormData();
-            var loadSelect = app.querySelector("[data-world-book-import-load]");
             fd.set("worldBookJson", await readTextFile(input.files[0]));
-            fd.set("loadAfterImport", loadSelect && loadSelect.value === "0" ? "0" : "1");
+            fd.set("loadAfterImport", "0");
             var data = await pageAction("import-world-book", fd);
             mergeActionState(data);
             input.value = "";
