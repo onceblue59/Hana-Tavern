@@ -2307,18 +2307,32 @@
       var bookId = btn.dataset.exportWorldBookBook;
       var book = worldBookById(bookId);
       if (!book) return;
-      downloadJson("hana-world-book-" + safeFileName(book.name || book.id, "world-book") + "-" + Date.now() + ".json", buildWorldBookExportPayload(bookId));
-      ui.worldBookExportStatus = "已导出《" + (book.name || "世界书") + "》。";
-      render();
+      run(async function(){
+        var res = await fetch(routeUrl("/world-book-export/save"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bookId: bookId }) });
+        var json = await res.json();
+        if (json.ok) {
+          ui.worldBookExportStatus = "已保存到 " + json.path;
+        } else {
+          ui.worldBookExportStatus = "导出失败：" + (json.error || "未知错误");
+        }
+        render();
+      });
     }); });
 
     ;(function(){
       var btn = app.querySelector("[data-export-world-book-all]");
       if (btn) btn.addEventListener("click", function(e){
         e.preventDefault();
-        downloadJson("hana-world-book-export-" + Date.now() + ".json", buildWorldBookExportPayload());
-        ui.worldBookExportStatus = "已导出全库。";
-        render();
+        run(async function(){
+          var res = await fetch(routeUrl("/world-book-export/save"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bookId: "" }) });
+          var json = await res.json();
+          if (json.ok) {
+            ui.worldBookExportStatus = "已保存全库到 " + json.path;
+          } else {
+            ui.worldBookExportStatus = "导出失败：" + (json.error || "未知错误");
+          }
+          render();
+        });
       });
     })();
     ;(function(){

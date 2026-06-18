@@ -5,8 +5,8 @@ const { getCharacter } = await import("../lib/characters.js");
 const { characterExportJsonBuffer, characterExportPngBuffer, safeExportFileName } = await import("../lib/character-export.js");
 const { getRoom } = await import("../lib/rooms.js");
 const { getWorldBookBook, listWorldBookEntries, listWorldBooks } = await import("../lib/world-book.js");
-const { readFile } = await import("node:fs/promises");
-const { basename, join } = await import("node:path");
+const { readFile, mkdir, writeFile } = await import("node:fs/promises");
+const { basename, join, dirname } = await import("node:path");
 const { readAvatarDataUri, imageContentType } = await import("./page-data.js");
 
 function worldBookExportJsonBuffer(books = [], entries = []) {
@@ -76,6 +76,38 @@ export default function registerAssetRoutes(app, ctx = {}) {
     } catch (error) {
       ctx.log?.error?.("[tavern] character export failed", error?.stack || error?.message || String(error));
       return c.body("Character export failed", 500);
+    }
+  });
+
+  app.post("/world-book-export/save", async (c) => {
+    try {
+      const body = await c.req.json();
+      const bookId = body?.bookId || "";
+      let books;
+      let entries;
+      let fileName;
+      if (!bookId) {
+        books = await listWorldBooks(ctx);
+        entries = await listWorldBookEntries(ctx);
+        fileName = "hana-world-book-export.json";
+      } else {
+        const book = await getWorldBookBook(bookId, ctx);
+        if (!book) return c.json({ ok: false, error: "世界书不存在" }, 404);
+        books = [book];
+        entries = await listWorldBookEntries(ctx, { bookId });
+        const safeName = safeExportFileName(book.name || book.id, "world-book");
+        fileName = `hana-world-book-${safeName}.json`;
+      }
+      const buf = worldBookExportJsonBuffer(books, entries);
+      const exportDir = join(paths(ctx).root, "exports");
+      await mkdir(exportDir, { recursive: true });
+      const filePath = join(exportDir, fileName);
+      await writeFile(filePath, buf);
+      ctx.log?.info?.("[tavern] world book export saved", filePath);
+      return c.json({ ok: true, path: filePath, fileName });
+    } catch (error) {
+      ctx.log?.error?.("[tavern] world book export save failed", error?.stack || error?.message || String(error));
+      return c.json({ ok: false, error: String(error?.message || error) }, 500);
     }
   });
 
