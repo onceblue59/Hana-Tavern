@@ -105,9 +105,13 @@ async function callWorldBookAssistantOnce(messages = [], settings = {}, ctx = {}
     maxTokens: worldBookAssistantMaxTokens(settings, attempt)
   };
   let result = "";
-  if (typeof ctx.sampleText === "function") {
+  var hanaST = typeof ctx.sampleText === "function" ? ctx.sampleText : null;
+  if (!hanaST) {
+    try { var indexMod = await import("../../index.js"); if (typeof indexMod.sampleText === "function") hanaST = indexMod.sampleText; } catch (_) {}
+  }
+  if (typeof hanaST === "function") {
     const prompt = messages.map((message) => `${message.role === "system" ? "System" : "User"}:\n${message.content}`).join("\n\n");
-    result = String(await ctx.sampleText(prompt, {
+    result = String(await hanaST(prompt, {
       model: assistantSettings.model || undefined,
       temperature: assistantSettings.temperature,
       topP: assistantSettings.topP,
