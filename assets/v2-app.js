@@ -1020,7 +1020,7 @@
     if (isNarration) {
       var narrationClass = "message-row narration" + (isEditing ? " editing" : "");
       return '<div class="' + narrationClass + '" data-msg-id="' + attr(message.id || "") + '">' +
-        '<div class="narration-rule"><span>旁白</span></div>' +
+        '<div class="narration-rule"><span>幕语</span></div>' +
         '<div class="narration-body">' + (isEditing ? editForm : '<div class="message-content">' + content + '</div>') + '</div>' +
         '<div class="message-footer"><div class="message-footer-left"></div><div class="message-footer-right">' + footerRight + '</div></div>' +
         '</div>';
@@ -1104,7 +1104,7 @@
   function renderComposerMenu(mode, disabled) {
     var modeButtons = '<div class="composer-menu-segment"><button type="button" class="' + (ui.inputMode !== "narration" ? 'active' : '') + '" data-set-input-mode="character">角色</button><button type="button" class="' + (ui.inputMode === "narration" ? 'active narration' : '') + '" data-set-input-mode="narration">旁白</button></div>';
     var popup = ui.composerMenuOpen ? '<div class="composer-popup">' +
-      '<div class="composer-popup-section"><strong>输入模式</strong>' + modeButtons + '<p>' + (ui.inputMode === "narration" ? '旁白会作为居中叙述写入上下文，不显示为气泡。' : '角色模式保持当前紫色输入框，按普通发言发送。') + '</p></div>' +
+      '<div class="composer-popup-section"><strong>输入模式</strong>' + modeButtons + '<p>' + (ui.inputMode === "narration" ? '旁白会作为居中叙述写入上下文，不显示为气泡。' : '角色模式保持当前主题输入框，按普通发言发送。') + '</p></div>' +
       '<div class="composer-popup-section"><strong>功能模块</strong>' +
         '<button type="button" data-open-context-memory>' + h(summaryEntryLabel()) + '</button>' +
         '<button type="button" data-open-new-act>时光流转 / 新篇章</button>' +
@@ -1314,11 +1314,11 @@
       : '';
     var exportOpen = !isNew && ch.id && ui.characterExportMenuId === ch.id;
     var exportStatus = exportOpen && ui.characterExportStatus ? '<span class="character-export-status">' + h(ui.characterExportStatus) + '</span>' : '';
-    var exportInline = !isNew && ch.id ? '<div class="character-export-wrap"><button type="button" class="upload-line upload-action" data-toggle-character-export="' + attr(ch.id) + '" aria-expanded="' + (exportOpen ? 'true' : 'false') + '">▣ 导出角色卡</button>' +
+    var exportInline = !isNew && ch.id ? '<div class="character-export-wrap"><button type="button" class="upload-line upload-action" data-toggle-character-export="' + attr(ch.id) + '" aria-expanded="' + (exportOpen ? 'true' : 'false') + '">🪪 导出角色卡</button>' +
       (exportOpen ? '<div class="character-export-menu"><button type="button" data-export-character-file="' + attr(ch.id) + '" data-export-format="json">导出 JSON 文件</button><button type="button" data-export-character-file="' + attr(ch.id) + '" data-export-format="png">导出 PNG 文件</button></div>' + exportStatus : '') + '</div>' : '';
     return '<section class="inspector-section character-editor"><form ' + actionAttr + '>' +
       '<div class="editor-title-row">' + (isNew ? '<div class="avatar large initial">?</div>' : avatar(ch, "large", "character")) + '<strong>' + h(title) + '</strong></div>' +
-      '<div class="editor-upload-row"><label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="avatarFile" accept="image/png"></label>' + exportInline + '</div>' + hidden +
+      '<div class="editor-upload-row"><label class="upload-line">🖼️ 上传头像<input class="file-hidden" type="file" name="avatarFile" accept="image/png"></label>' + exportInline + '</div>' + hidden +
       '<label>名称<input name="name" value="' + attr(ch.name || '') + '"></label>' +
       fold('你在ta眼中的身份', '<textarea name="userIdentity" placeholder="例如：学长、长官、主人、同事……">' + h(ch.userIdentity || '') + '</textarea>', false) +
       fold('人设', '<textarea name="prompt">' + h(ch.prompt || '') + '</textarea>', true) +
@@ -1333,7 +1333,7 @@
     var s = boot.settings || {};
     return '<section class="' + (inline ? 'user-editor-inline' : 'inspector-section user-editor') + '"><form data-save-user>' +
       (inline ? '' : '<div class="editor-title-row">' + avatar(s, "large", "user") + '<strong>' + h(s.userName || "星殇") + '</strong></div>') +
-      '<label class="upload-line">▣ 上传头像<input class="file-hidden" type="file" name="userAvatarFile" accept="image/*"></label>' +
+      '<label class="upload-line">🖼️ 上传头像<input class="file-hidden" type="file" name="userAvatarFile" accept="image/*"></label>' +
       '<label>名称<input name="userName" value="' + attr(s.userName || "星殇") + '"></label>' +
       '<details class="fold" open><summary>基础设定</summary><textarea name="userPersona" placeholder="例如:用户的称呼、身份、与角色的关系、对话边界等">' + h(s.userPersona || "") + '</textarea></details>' +
       '<button class="button primary user-save">保存用户</button></form></section>';
@@ -1533,7 +1533,7 @@
     } else if (modal.type === "character-export") {
       var payload = modal.payload || {};
       var exportJson = characterExportJson(payload);
-      title = "▣ 导出角色卡";
+      title = "🪪 导出角色卡";
       body = '<div class="character-export-modal"><p class="modal-note">如果当前环境拦截下载，可以直接复制下面的 JSON 保存为 .json 文件。</p>' +
         '<label>角色卡 JSON<textarea readonly data-character-export-json>' + h(exportJson) + '</textarea></label>' +
         '<div class="button-row"><button type="button" class="button primary" data-copy-character-export>复制 JSON</button><button type="button" class="button" data-download-character-export>下载 JSON</button></div>' +
