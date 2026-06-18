@@ -1,0 +1,261 @@
+--- a/assets/v2-style.css
++++ b/assets/v2-style.css
+@@ -896,3 +896,258 @@
+   border-color: rgba(206,193,255,.13);
+   background: rgba(255,255,255,.025);
+ }
++
++/* P0.1 visual unification: make the V0.5-style ambient backdrop drive the whole shell.
++   This keeps the existing single ::before chat backdrop and only aligns surrounding glass panels. */
++:root {
++  --glass-bg: rgba(17, 15, 31, .54);
++  --glass-bg-soft: rgba(24, 21, 42, .46);
++  --glass-bg-strong: rgba(20, 18, 34, .68);
++  --glass-border: rgba(218, 205, 255, .20);
++  --glass-border-strong: rgba(218, 205, 255, .34);
++  --dream-violet: rgba(139, 104, 255, .28);
++  --dream-pink: rgba(255, 132, 206, .18);
++  --dream-blue: rgba(93, 174, 255, .14);
++  --dream-gold: rgba(255, 191, 112, .08);
++}
++
++.tavern-shell {
++  isolation: isolate;
++  background:
++    radial-gradient(circle at 16% 10%, var(--dream-violet), transparent 34%),
++    radial-gradient(circle at 82% 14%, var(--dream-pink), transparent 32%),
++    radial-gradient(circle at 52% 92%, var(--dream-blue), transparent 38%),
++    linear-gradient(180deg, #121024 0%, #0b0a15 55%, #080812 100%);
++}
++.tavern-shell::before,
++.tavern-shell::after {
++  content: "";
++  position: absolute;
++  inset: 0;
++  pointer-events: none;
++  z-index: 0;
++}
++.tavern-shell::before {
++  inset: -96px;
++  background:
++    radial-gradient(circle at 18% 16%, rgba(154, 113, 255, .28), transparent 30%),
++    radial-gradient(circle at 86% 18%, rgba(255, 135, 209, .18), transparent 29%),
++    radial-gradient(circle at 46% 88%, rgba(88, 178, 255, .15), transparent 34%),
++    radial-gradient(circle at 72% 72%, var(--dream-gold), transparent 32%);
++  filter: blur(24px) saturate(1.18);
++  opacity: .88;
++}
++.tavern-shell::after {
++  background:
++    linear-gradient(180deg, rgba(255,255,255,.025), transparent 18%),
++    radial-gradient(circle at 50% 48%, transparent 44%, rgba(3,3,8,.20) 100%);
++  mix-blend-mode: screen;
++  opacity: .62;
++}
++.left-wing,
++.center-chat,
++.right-wing,
++.right-dock-toggle {
++  position: relative;
++  z-index: 1;
++}
++
++.left-wing {
++  background: transparent;
++  border-right-color: rgba(218,205,255,.17);
++}
++.nav-rail,
++.left-drawer,
++.right-wing,
++.right-inspector {
++  background:
++    radial-gradient(circle at 18% 8%, rgba(150, 112, 255, .14), transparent 34%),
++    radial-gradient(circle at 82% 2%, rgba(255, 137, 207, .075), transparent 32%),
++    linear-gradient(180deg, rgba(28, 24, 48, .60), rgba(13, 12, 24, .48));
++  border-color: rgba(218,205,255,.18);
++  backdrop-filter: blur(22px) saturate(1.28);
++  -webkit-backdrop-filter: blur(22px) saturate(1.28);
++}
++.nav-rail {
++  box-shadow:
++    inset -1px 0 0 rgba(255,255,255,.055),
++    inset 1px 0 0 rgba(255,255,255,.035);
++}
++.left-drawer,
++.right-inspector {
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.075),
++    inset 0 -1px 0 rgba(255,255,255,.025),
++    0 22px 60px rgba(0,0,0,.28);
++}
++.right-wing {
++  border-left-color: rgba(218,205,255,.18);
++}
++
++.brand-card,
++.inspector-section,
++.settings-group,
++.context-memory-section,
++.world-book-section,
++.room-check-list {
++  border-color: rgba(224,213,255,.22);
++  background:
++    radial-gradient(circle at 20% 0%, rgba(151,114,255,.12), transparent 38%),
++    linear-gradient(180deg, rgba(35,31,57,.48), rgba(16,15,29,.40));
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.070),
++    0 12px 34px rgba(0,0,0,.16);
++  backdrop-filter: blur(12px) saturate(1.18);
++  -webkit-backdrop-filter: blur(12px) saturate(1.18);
++}
++.brand-card {
++  background:
++    radial-gradient(circle at 18% 12%, rgba(170,137,255,.20), transparent 42%),
++    linear-gradient(135deg, rgba(42,36,70,.58), rgba(18,16,33,.46));
++}
++.list-item,
++.room-list-card,
++.rule-card,
++.room-status-row,
++.inspector-member,
++.history-row,
++.context-summary-meter,
++.context-act-meter,
++.world-book-card,
++.world-book-book-card,
++.world-book-library-row,
++.world-book-entry-row,
++.world-book-active-card,
++.world-book-draft-card,
++.character-tile {
++  border-color: rgba(224,213,255,.16);
++  background:
++    linear-gradient(180deg, rgba(255,255,255,.060), rgba(255,255,255,.028));
++  box-shadow: inset 0 1px 0 rgba(255,255,255,.045);
++}
++.list-item:hover,
++.room-list-card:hover,
++.character-tile:hover {
++  border-color: rgba(var(--accent-rgb), .42);
++  background:
++    radial-gradient(circle at 12% 8%, rgba(var(--accent-rgb), .16), transparent 42%),
++    linear-gradient(180deg, rgba(255,255,255,.075), rgba(255,255,255,.035));
++}
++.list-item.active,
++.room-list-card.active,
++.character-tile.active {
++  border-color: rgba(174,161,255,.72);
++  background:
++    radial-gradient(circle at 18% 10%, rgba(146, 112, 255, .26), transparent 44%),
++    linear-gradient(180deg, rgba(98, 82, 184, .22), rgba(35, 29, 73, .28));
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.075),
++    0 0 20px rgba(var(--accent-rgb), .12);
++}
++
++.chat-ambient-backdrop {
++  background:
++    radial-gradient(circle at 30% 18%, rgba(130, 95, 255, .16), transparent 36%),
++    radial-gradient(circle at 76% 82%, rgba(255, 132, 206, .10), transparent 34%),
++    #0b0a14;
++}
++.chat-ambient-backdrop::before {
++  inset: -46px;
++  filter: blur(32px) brightness(.72) saturate(1.34);
++  opacity: .86;
++  transform: scale(1.07);
++}
++.room-chat .chat-ambient-backdrop::before {
++  inset: -30px;
++  filter: blur(22px) brightness(.86) saturate(1.28);
++  opacity: .96;
++  transform: scale(1.045);
++}
++.chat-foreground {
++  background:
++    radial-gradient(circle at 28% 14%, rgba(151, 114, 255, .070), transparent 36%),
++    linear-gradient(180deg, rgba(8,7,15,.34), rgba(13,10,24,.22) 48%, rgba(7,7,13,.46));
++  backdrop-filter: blur(8px) saturate(1.08);
++  -webkit-backdrop-filter: blur(8px) saturate(1.08);
++}
++.room-chat .chat-foreground {
++  background:
++    radial-gradient(circle at 28% 14%, rgba(151, 114, 255, .055), transparent 36%),
++    linear-gradient(180deg, rgba(8,7,15,.28), rgba(13,10,24,.16) 48%, rgba(7,7,13,.40));
++  backdrop-filter: blur(5px) saturate(1.10);
++  -webkit-backdrop-filter: blur(5px) saturate(1.10);
++}
++.chat-header,
++.composer {
++  background:
++    linear-gradient(180deg, rgba(20,18,34,.70), rgba(10,9,18,.54));
++  border-color: rgba(224,213,255,.18);
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.07),
++    0 12px 30px rgba(0,0,0,.22);
++}
++
++.message:not(.user):not(.error) {
++  border-color: rgba(224,213,255,.16);
++  background:
++    radial-gradient(circle at 18% 0%, rgba(150,112,255,.105), transparent 40%),
++    linear-gradient(180deg, rgba(26,24,42,.78), rgba(19,18,32,.74));
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.065),
++    0 14px 32px rgba(0,0,0,.25);
++}
++.message.user {
++  border-color: rgba(198,184,255,.42);
++  background:
++    radial-gradient(circle at 16% 0%, rgba(205,184,255,.18), transparent 40%),
++    linear-gradient(135deg, rgba(91,72,190,.88), rgba(56,44,126,.90));
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.10),
++    0 12px 30px rgba(0,0,0,.22),
++    0 0 22px rgba(var(--accent-rgb), .10);
++}
++
++.button, .small-btn, .icon-mini, .msg-action-btn, .version-nav-btn, .plus-btn, .modal-close, .chevron, .ghost,
++.segmented button, .header-world-book-btn, .open-room-btn, .composer-menu-btn, .room-manage-action,
++.nav-dock-toggle, .right-dock-toggle {
++  border-color: rgba(224,213,255,.19);
++  background:
++    linear-gradient(180deg, rgba(255,255,255,.075), rgba(255,255,255,.035));
++  box-shadow: inset 0 1px 0 rgba(255,255,255,.055);
++}
++.button:hover, .small-btn:hover, .icon-mini:hover, .plus-btn:hover, .modal-close:hover, .chevron:hover,
++.segmented button:hover, .header-world-book-btn:hover, .open-room-btn:hover, .composer-menu-btn:hover,
++.nav-dock-toggle:hover, .right-dock-toggle:hover {
++  border-color: rgba(var(--accent-rgb), .64);
++  background:
++    radial-gradient(circle at 20% 0%, rgba(var(--accent-rgb), .18), transparent 44%),
++    linear-gradient(180deg, rgba(255,255,255,.095), rgba(255,255,255,.045));
++}
++.button.primary, .send-btn {
++  background:
++    radial-gradient(circle at 18% 0%, rgba(217,200,255,.22), transparent 42%),
++    linear-gradient(135deg, rgba(103,84,210,.96), rgba(66,52,151,.96));
++  border-color: rgba(191,178,255,.72);
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.14),
++    0 0 24px rgba(var(--accent-rgb),.16);
++}
++input, textarea, select,
++.composer textarea {
++  border-color: rgba(224,213,255,.18);
++  background: rgba(9, 8, 17, .56);
++  box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
++}
++.plus-menu,
++.character-export-menu,
++.composer-popup,
++.header-world-book-menu,
++.modal-card {
++  background:
++    radial-gradient(circle at 18% 0%, rgba(151,114,255,.12), transparent 38%),
++    linear-gradient(180deg, rgba(29,25,48,.94), rgba(14,13,25,.92));
++  border-color: rgba(224,213,255,.22);
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.065),
++    var(--shadow);
++}

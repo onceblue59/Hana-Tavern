@@ -10,6 +10,17 @@
     balanced: { temperature: "0.85", topP: "0.90", frequencyPenalty: "0.20", maxTokens: "900" },
     creative: { temperature: "1.15", topP: "0.95", frequencyPenalty: "0.35", maxTokens: "1200" }
   };
+  var UI_THEMES = [
+    { id: "amethyst", name: "紫晶梦境", color: "#8780f2" },
+    { id: "iceblue", name: "冰蓝夜幕", color: "#72bfff" },
+    { id: "deepgreen", name: "深海青绿", color: "#49c7aa" },
+    { id: "ember", name: "酒红余烬", color: "#c86a73" },
+    { id: "obsidian", name: "黑曜低光", color: "#8d94a7" }
+  ];
+  var UI_THEME_STORAGE_KEY = "hana-tavern-v2-ui-theme";
+  function isValidUiTheme(value) {
+    return UI_THEMES.some(function(theme){ return theme.id === value; });
+  }
   function normalizeModelPreset(value) {
     value = String(value || "balanced");
     if (value === "wild") return "creative";
@@ -35,6 +46,35 @@
       sameModelNumber(settings.maxTokens, preset.maxTokens);
     return matches ? presetId : "custom";
   }
+  function normalizeUiTheme(value, fallback) {
+    var normalized = String(value || "").trim();
+    if (isValidUiTheme(normalized)) return normalized;
+    var fallbackTheme = String(fallback || "").trim();
+    return isValidUiTheme(fallbackTheme) ? fallbackTheme : "amethyst";
+  }
+  function readStoredUiTheme() {
+    try {
+      var stored = window.localStorage && window.localStorage.getItem(UI_THEME_STORAGE_KEY);
+      return isValidUiTheme(stored) ? stored : "";
+    } catch (_) {
+      return "";
+    }
+  }
+  function rememberUiTheme(theme) {
+    var id = normalizeUiTheme(theme);
+    try {
+      if (window.localStorage) window.localStorage.setItem(UI_THEME_STORAGE_KEY, id);
+    } catch (_) {}
+    return id;
+  }
+  function resolvedUiTheme() {
+    return normalizeUiTheme(
+      ui.pendingTheme ||
+      readStoredUiTheme() ||
+      (boot.settings && boot.settings.uiTheme) ||
+      document.documentElement.dataset.theme
+    );
+  }
   var ui = {
     tab: boot.session && boot.session.type === "room" ? "rooms" : "single",
     inspector: "character",
@@ -45,7 +85,7 @@
     modelTestStatus: "idle",
     modelTestMessage: "",
     editingMessageId: "",
-    settingsPanel: "general",
+    settingsPanel: "theme",
     characterDetailOpen: false,
     userDrawerOpen: false,
     deleteCharacterConfirmId: "",
@@ -65,7 +105,8 @@
     characterExportMenuId: "",
     characterExportStatus: "",
     worldBookMenuOpen: false,
-    worldBookExportStatus: ""
+    worldBookExportStatus: "",
+    pendingTheme: ""
   };
 
   function h(value) {
@@ -370,10 +411,7 @@
     return routeUrl("/room-background/" + encodeURIComponent(room.id) + "?v=" + encodeURIComponent(room.ambientBackgroundUpdatedAt || room.updatedAt || room.ambientBackgroundPath || ""));
   }
   function ambientBackgroundUrl() {
-    var mode = currentMode();
-    if (mode === "room") return roomAmbientBackgroundUrl(boot.activeRoom);
-    if (!boot.activeCharacter) return "";
-    return avatarUrl(boot.activeCharacter, "character");
+    return "";
   }
   function renderGlobalAmbientLayer() {
     var src = ambientBackgroundUrl();
@@ -466,7 +504,23 @@
     return boot.session && boot.session.type === "room" ? "room" : "single";
   }
 
+  function setBootTheme(theme, options) {
+    options = options || {};
+    var id = normalizeUiTheme(theme);
+    if (options.remember !== false) rememberUiTheme(id);
+    boot.settings = Object.assign({}, boot.settings || {}, { uiTheme: id });
+    document.documentElement.dataset.theme = id;
+    return id;
+  }
+  function applyTheme(theme) {
+    var id = theme ? normalizeUiTheme(theme) : resolvedUiTheme();
+    boot.settings = Object.assign({}, boot.settings || {}, { uiTheme: id });
+    document.documentElement.dataset.theme = id;
+    return id;
+  }
+
   function applyDensity() {
+    applyTheme();
     var configured = boot.settings && boot.settings.uiDensity || "auto";
     var density = configured;
     if (!["comfortable", "normal", "compact"].includes(density)) {
@@ -507,15 +561,19 @@
     return json.data || {};
   }
   async function reload() {
+    var stickyTheme = resolvedUiTheme();
     var data = await pageAction("v2-state", {});
     boot = data;
+    setBootTheme(ui.pendingTheme || readStoredUiTheme() || stickyTheme || (boot.settings && boot.settings.uiTheme), { remember: false });
     applyDensity();
     render();
     return boot;
   }
   function mergeActionState(data) {
+    var stickyTheme = resolvedUiTheme();
     if (data && data.state) boot = data.state;
     else if (data && data.app) boot = data;
+    setBootTheme(ui.pendingTheme || readStoredUiTheme() || stickyTheme || (boot.settings && boot.settings.uiTheme), { remember: false });
     applyDensity();
   }
   function confirmAction(title, message, callback) {
@@ -1079,7 +1137,7 @@
   }
 
   function renderBrand() {
-    return '<div class="brand-card"><div class="brand-title">Hana Tavern 🍷</div><div class="brand-sub">嘘，ta们正在里面等你。</div></div>';
+    return '<div class="brand-card"><div class="brand-title">Hana Tavern</div><div class="brand-sub">嘘，ta们正在里面等你。</div></div>';
   }
   function sidebarLayoutIcon(extraClass) {
     return '<svg class="sidebar-layout-icon ' + attr(extraClass || '') + '" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
@@ -1166,10 +1224,20 @@
       '<span class="stream-state">' + (on ? '开' : '关') + '</span><span class="stream-label">流式输出</span>' +
       '</div>';
   }
+  function renderThemeSettings() {
+    var current = resolvedUiTheme();
+    return '<div class="theme-settings-list">' + UI_THEMES.map(function(theme){
+      var active = current === theme.id;
+      return '<button type="button" class="theme-option' + (active ? ' active' : '') + '" data-set-ui-theme="' + attr(theme.id) + '" style="--theme-lamp:' + attr(theme.color) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+        '<span class="theme-option-name">' + h(theme.name) + '</span><span class="theme-lamp" aria-hidden="true"></span>' +
+      '</button>';
+    }).join("") + '</div>';
+  }
   function renderSettingsLeft() {
     var s = boot.settings || {};
     var presetId = resolvedModelPreset(s);
     var general = '<form class="settings-form" data-save-settings>' +
+      '<input type="hidden" name="uiTheme" value="' + attr(resolvedUiTheme()) + '">' +
       '<label>模式预设<select name="modePreset" data-model-preset-select><option value="balanced"' + (presetId === 'balanced' ? ' selected' : '') + '>⚖️ 平衡模式</option><option value="creative"' + (presetId === 'creative' ? ' selected' : '') + '>🎨 创作模式</option><option value="strict"' + (presetId === 'strict' ? ' selected' : '') + '>🧊 严格模式</option><option value="custom"' + (presetId === 'custom' ? ' selected' : '') + '>🛠️ 自定义模式</option></select></label>' +
       '<label>🌡️ 温度<input name="temperature" data-model-preset-value type="number" step="0.01" value="' + attr(modelNumberValue(s.temperature, 0.85)) + '"></label>' +
       '<div class="two-col"><label>🎯 Top P<input name="topP" data-model-preset-value type="number" step="0.01" value="' + attr(modelNumberValue(s.topP, 0.9)) + '"></label><label>🚫 频率惩罚<input name="frequencyPenalty" data-model-preset-value type="number" step="0.01" value="' + attr(modelNumberValue(s.frequencyPenalty, 0.2)) + '"></label></div>' +
@@ -1182,6 +1250,7 @@
       '<button class="button primary block">保存常规设置</button></form>';
     return '<div class="dock-content settings-dock">' + renderBrand() +
       '<button class="button block model-btn" data-open-modal="model">⚙️ 模型与API设置</button>' +
+      renderSettingsGroup("theme", "主题设置", renderThemeSettings()) +
       renderSettingsGroup("general", "常规设置", general) + renderDialogueRules() + renderRegexRules() + '</div>';
   }
 
@@ -1304,17 +1373,6 @@
         '</div></div>';
     }).join("");
   }
-  function renderRoomAmbientSettings() {
-    var room = boot.activeRoom || {};
-    var hasBg = !!room.ambientBackgroundPath;
-    var preview = hasBg ? '<div class="room-ambient-preview" style="--room-ambient-preview: url(&quot;' + attr(roomAmbientBackgroundUrl(room)) + '&quot;)"></div>' : '<div class="room-ambient-placeholder">未设置背景</div>';
-    return '<div class="room-manage-background"><div class="room-manage-subhead"><span>🌌 背景</span><small>聊天区环境图</small></div>' +
-      preview +
-      '<div class="button-row compact room-manage-tools"><button type="button" class="button" data-upload-room-background>上传</button>' +
-      '<button type="button" class="button" data-remove-room-background' + (hasBg ? '' : ' disabled') + '>移除</button>' +
-      '<input class="file-hidden" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" data-room-background-input></div></div>';
-  }
-
   function renderRoomManage() {
     var room = boot.activeRoom || {};
     var members = boot.roomMembers || [];
@@ -1333,7 +1391,6 @@
     return '<div class="room-manage-section' + (expanded ? ' open' : '') + '">' +
       '<button type="button" class="room-manage-summary" data-toggle-room-manage><span>🛠️ 房间管理</span><span class="room-manage-caret">▾</span></button>' +
       '<div class="room-manage-drawer"><div class="room-manage-inner"><div class="room-manage-grid">' + grid + '</div>' + addForm +
-      renderRoomAmbientSettings() +
       '<button type="button" class="button danger room-delete-btn' + deleteClass + '" data-delete-room-confirm="' + attr(room.id) + '">' + h(deleteText) + '</button></div></div></div>';
   }
   function renderRoomStatusBoard() {
@@ -1547,6 +1604,7 @@
       if (dock) dock.insertAdjacentHTML("afterbegin", '<div class="error-banner">' + h(ui.error) + '</div>');
     }
     bind();
+    bindTransientScrollbars(app);
     restorePanelScroll(panelScroll);
     scrollDown(false);
     if (ui.busy) setBusy(true);
@@ -1555,6 +1613,33 @@
     var el = document.getElementById("messages");
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  }
+  function bindTransientScrollbars(root) {
+    root = root || app || document;
+    var selectors = [
+      ".messages",
+      ".left-drawer > [data-dock-content]",
+      ".right-inspector > [data-dock-content]",
+      ".modal-card",
+      ".history-list",
+      ".room-check-list"
+    ];
+    root.querySelectorAll(selectors.join(",")).forEach(function(el){
+      if (!el || el._hanaTransientScrollbarBound) return;
+      el._hanaTransientScrollbarBound = true;
+      var timer = 0;
+      function showScrollbar() {
+        el.classList.add("is-scrolling");
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(function(){
+          el.classList.remove("is-scrolling");
+          timer = 0;
+        }, 720);
+      }
+      el.addEventListener("scroll", showScrollbar, { passive: true });
+      el.addEventListener("wheel", showScrollbar, { passive: true });
+      el.addEventListener("touchmove", showScrollbar, { passive: true });
+    });
   }
   async function run(fn) {
     try { ui.error = ""; setBusy(true); await fn(); }
@@ -1864,7 +1949,7 @@
     if (!app) return;
     ensureFloatingDismissBound();
     app.querySelectorAll("[data-tab]").forEach(function(btn){
-      btn.addEventListener("click", function(){ ui.tab = btn.dataset.tab; ui.charMenu = false; if (ui.tab === "settings") ui.settingsPanel = "general"; if (ui.tab === "single") ui.inspector = "character"; render(); });
+      btn.addEventListener("click", function(){ ui.tab = btn.dataset.tab; ui.charMenu = false; if (ui.tab === "settings") ui.settingsPanel = ui.settingsPanel || "theme"; if (ui.tab === "single") ui.inspector = "character"; render(); });
     });
     app.querySelectorAll("[data-toggle-left-dock]").forEach(function(btn){
       btn.addEventListener("click", function(){ ui.leftDockOpen = !ui.leftDockOpen; render(); });
@@ -2043,38 +2128,6 @@
       var f = app.querySelector("[data-rename-room]");
       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("rename-room", fd)); render(); }); });
     })();
-    ;(function(){
-      var input = app.querySelector("[data-room-background-input]");
-      var upload = app.querySelector("[data-upload-room-background]");
-      if (upload && input) {
-        upload.addEventListener("click", function(e){ e.preventDefault(); input.click(); });
-        input.addEventListener("change", function(){
-          if (!input.files || !input.files[0] || !boot.activeRoom) return;
-          var file = input.files[0];
-          input.value = "";
-          run(async function(){
-            var ambient = await makeLowResAmbientBlob(file);
-            var fd = new FormData();
-            fd.set("roomId", boot.activeRoom && boot.activeRoom.id || "");
-            fd.set("backgroundFile", ambient.blob, ambient.fileName);
-            mergeActionState(await pageAction("save-room-background", fd));
-            ui.tab = "rooms";
-            await reload();
-          });
-        });
-      }
-    })();
-    app.querySelectorAll("[data-remove-room-background]").forEach(function(btn){
-      btn.addEventListener("click", function(e){
-        e.preventDefault();
-        if (btn.disabled || !boot.activeRoom) return;
-        run(async function(){
-          mergeActionState(await pageAction("remove-room-background", { roomId: boot.activeRoom && boot.activeRoom.id || "" }));
-          ui.tab = "rooms";
-          await reload();
-        });
-      });
-    });
     app.querySelectorAll("[data-delete-room]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.stopPropagation(); confirmAction("删除房间", "删除该房间？", function(){ run(async function(){ mergeActionState(await pageAction("delete-room", { roomId: btn.dataset.deleteRoom })); await reload(); }); }); }); });
     app.querySelectorAll("[data-toggle-room-manage]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.roomManageOpen = !ui.roomManageOpen; if (!ui.roomManageOpen) { ui.roomAddOpen = false; ui.roomRemoveMode = false; ui.deleteRoomConfirmId = ""; } render(); }); });
     app.querySelectorAll("[data-toggle-room-add]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.roomManageOpen = true; ui.roomAddOpen = !ui.roomAddOpen; ui.roomRemoveMode = false; ui.deleteRoomConfirmId = ""; render(); }); });
@@ -2467,6 +2520,29 @@
       }
     })();
 
+    app.querySelectorAll("[data-set-ui-theme]").forEach(function(btn){
+      btn.addEventListener("click", function(e){
+        e.preventDefault();
+        var theme = normalizeUiTheme(btn.dataset.setUiTheme);
+        ui.pendingTheme = theme;
+        setBootTheme(theme);
+        render();
+        (async function(){
+          try {
+            var data = await pageAction("save-ui-theme", { uiTheme: theme });
+            mergeActionState(data);
+            var savedTheme = normalizeUiTheme((data.actionData && data.actionData.uiTheme) || theme);
+            ui.pendingTheme = "";
+            setBootTheme(savedTheme);
+            render();
+          } catch (error) {
+            ui.pendingTheme = "";
+            showError(error);
+            await reload();
+          }
+        })();
+      });
+    });
     app.querySelectorAll("[data-toggle-stream]").forEach(function(btn){ btn.addEventListener("click", function(){
       run(async function(){
         mergeActionState(await pageAction("save-settings", { streamEnabled: btn.dataset.toggleStream === "1" ? "1" : "0" }));

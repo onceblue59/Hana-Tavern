@@ -11,6 +11,12 @@ const MODEL_MODE_PRESETS = {
   creative: { temperature: 1.15, topP: 0.95, frequencyPenalty: 0.35, maxTokens: 1200 }
 };
 
+
+function normalizeUiTheme(value, fallback = "amethyst") {
+  const normalized = String(value || fallback || "amethyst").trim();
+  return ["amethyst", "iceblue", "deepgreen", "ember", "obsidian"].includes(normalized) ? normalized : fallback || "amethyst";
+}
+
 function normalizeModePreset(value, fallback = "balanced") {
   const normalized = String(value || fallback || "balanced").trim();
   if (normalized === "wild") return "creative";
@@ -20,6 +26,7 @@ function normalizeModePreset(value, fallback = "balanced") {
 
 export const actions = new Set([
   "save-settings",
+  "save-ui-theme",
   "save-user-profile",
   "save-url-key",
   "test-model",
@@ -125,6 +132,17 @@ export async function handleSettingsAction(action, body, ctx = {}) {
     return { type: "ajax-ok", data: { models, text: `已获取 ${models.length} 个模型。` } };
   }
 
+
+  if (action === "save-ui-theme") {
+    const existing = await readSettings(ctx);
+    const uiTheme = normalizeUiTheme(field(body, "uiTheme"), existing.uiTheme || "amethyst");
+    await writeSettings({
+      ...existing,
+      uiTheme
+    }, ctx);
+    return { type: "ajax-ok", data: { uiTheme, text: "主题设置已保存。" } };
+  }
+
   if (action === "save-settings") {
     const existing = await readSettings(ctx);
     const newApiKey = field(body, "apiKey");
@@ -153,7 +171,8 @@ export async function handleSettingsAction(action, body, ctx = {}) {
       chatFontSize: field(body, "chatFontSize") || existing.chatFontSize,
       chatFontFamily: field(body, "chatFontFamily") || existing.chatFontFamily,
       systemLanguage: hasField(body, "systemLanguage") ? (field(body, "systemLanguage") || "zh-CN") : existing.systemLanguage,
-      uiDensity: field(body, "uiDensity") || existing.uiDensity || "auto",
+      uiDensity: hasField(body, "uiDensity") ? (field(body, "uiDensity") || existing.uiDensity || "auto") : (existing.uiDensity || "auto"),
+      uiTheme: hasField(body, "uiTheme") ? normalizeUiTheme(field(body, "uiTheme"), existing.uiTheme || "amethyst") : (existing.uiTheme || "amethyst"),
       storySummary: hasField(body, "storySummary") ? field(body, "storySummary") : existing.storySummary,
       globalMemory: hasField(body, "globalMemory") ? field(body, "globalMemory") : existing.globalMemory,
       characterMemories: existing.characterMemories || {},

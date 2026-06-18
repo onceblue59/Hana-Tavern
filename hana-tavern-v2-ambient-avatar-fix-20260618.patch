@@ -1,0 +1,69 @@
+--- a/assets/v2-app.js
++++ b/assets/v2-app.js
+@@ -373,7 +373,7 @@
+     var mode = currentMode();
+     if (mode === "room") return roomAmbientBackgroundUrl(boot.activeRoom);
+     if (!boot.activeCharacter) return "";
+-    return backgroundUrl(boot.activeCharacter) || avatarUrl(boot.activeCharacter, "character");
++    return avatarUrl(boot.activeCharacter, "character");
+   }
+   function renderGlobalAmbientLayer() {
+     var src = ambientBackgroundUrl();
+@@ -381,7 +381,9 @@
+     return '<div class="global-ambient-layer" aria-hidden="true"' + style + '></div>';
+   }
+   function renderAmbientBackgroundLayer() {
+-    return '<div class="chat-ambient-backdrop" aria-hidden="true"></div>';
++    var src = ambientBackgroundUrl();
++    var style = src ? ' style="--chat-bg:url(' + attr(src) + ')"' : '';
++    return '<div class="chat-ambient-backdrop" aria-hidden="true"' + style + '></div>';
+   }
+   function avatar(entity, cls, kind) {
+     entity = entity || {};
+--- a/assets/v2-style.css
++++ b/assets/v2-style.css
+@@ -1326,3 +1326,44 @@
+   background: linear-gradient(180deg, rgba(25,23,40,.80), rgba(17,16,29,.76)) !important;
+   border-color: rgba(224,213,255,.15) !important;
+ }
++
++/* P0.3 ambient source fix: single chats use the character avatar, not character background fields.
++   Keep one low global glow, then restore a very weak chat-local image hint so uploaded room backgrounds/avatars remain visible. */
++.global-ambient-layer::before {
++  filter: blur(38px) brightness(.36) saturate(1.16) !important;
++  opacity: .42 !important;
++  transform: scale(1.065) !important;
++}
++
++.chat-ambient-backdrop {
++  background: transparent !important;
++  isolation: isolate;
++  contain: paint;
++}
++.chat-ambient-backdrop::before {
++  content: "" !important;
++  display: block !important;
++  position: absolute !important;
++  inset: -44px !important;
++  z-index: 0 !important;
++  pointer-events: none !important;
++  background-image: var(--chat-bg) !important;
++  background-size: cover !important;
++  background-position: center !important;
++  background-repeat: no-repeat !important;
++  filter: blur(24px) brightness(.50) saturate(1.12) !important;
++  opacity: .20 !important;
++  transform: scale(1.045) !important;
++  transform-origin: center !important;
++}
++.room-chat .chat-ambient-backdrop::before {
++  inset: -34px !important;
++  filter: blur(18px) brightness(.58) saturate(1.15) !important;
++  opacity: .28 !important;
++  transform: scale(1.035) !important;
++}
++.chat-ambient-backdrop::after,
++.room-chat .chat-ambient-backdrop::after {
++  content: none !important;
++  display: none !important;
++}

@@ -1,0 +1,153 @@
+--- a/assets/v2-app.js	2026-06-18 12:33:20.000000000 +0000
++++ b/assets/v2-app.js	2026-06-18 12:47:25.093072836 +0000
+@@ -1519,7 +1519,26 @@
+       '<div class="right-wing">' + renderRightInspector() + '</div>' +
+       renderSideDockToggles() + renderModal() + '</div>';
+   }
++  function capturePanelScroll() {
++    if (!app) return null;
++    var left = app.querySelector(".left-drawer > [data-dock-content]");
++    var right = app.querySelector(".right-inspector > [data-dock-content]");
++    return {
++      leftKey: left ? left.getAttribute("data-dock-content") : "",
++      leftTop: left ? left.scrollTop : 0,
++      rightKey: right ? right.getAttribute("data-dock-content") : "",
++      rightTop: right ? right.scrollTop : 0
++    };
++  }
++  function restorePanelScroll(state) {
++    if (!app || !state) return;
++    var left = app.querySelector(".left-drawer > [data-dock-content]");
++    if (left && state.leftKey && left.getAttribute("data-dock-content") === state.leftKey) left.scrollTop = state.leftTop || 0;
++    var right = app.querySelector(".right-inspector > [data-dock-content]");
++    if (right && state.rightKey && right.getAttribute("data-dock-content") === state.rightKey) right.scrollTop = state.rightTop || 0;
++  }
+   function render() {
++    var panelScroll = capturePanelScroll();
+     applyDensity();
+     if (!app) return;
+     app.innerHTML = renderShell();
+@@ -1528,6 +1547,7 @@
+       if (dock) dock.insertAdjacentHTML("afterbegin", '<div class="error-banner">' + h(ui.error) + '</div>');
+     }
+     bind();
++    restorePanelScroll(panelScroll);
+     scrollDown(false);
+     if (ui.busy) setBusy(true);
+   }
+@@ -2505,7 +2525,17 @@
+       if (btn) btn.addEventListener("click", function(e){ var f = e.currentTarget.closest("form"); if (!f) return; var fd = new FormData(f); run(async function(){ mergeActionState(await pageAction("refresh-models", fd)); await reload(); ui.modal = { type: "model" }; }); });
+     })();
+ 
+-    app.querySelectorAll("[data-toggle-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("toggle-dialogue-rule", { ruleId: btn.dataset.toggleDialogueRule })); await reload(); }); }); });
++    app.querySelectorAll("[data-toggle-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(e){
++      e.preventDefault();
++      e.stopPropagation();
++      var id = btn.dataset.toggleDialogueRule;
++      btn.classList.toggle("on");
++      runSoft(async function(){
++        mergeActionState(await pageAction("toggle-dialogue-rule", { ruleId: id }));
++        var rule = ((boot.settings && boot.settings.dialogueRules) || []).find(function(r){ return String(r.id) === String(id); });
++        if (rule) btn.classList.toggle("on", rule.enabled !== false);
++      });
++    }); });
+     app.querySelectorAll("[data-delete-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("delete-dialogue-rule", { ruleId: btn.dataset.deleteDialogueRule })); await reload(); }); }); });
+     app.querySelectorAll("[data-edit-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.modal = { type: "dialogue-rule", id: btn.dataset.editDialogueRule }; render(); }); });
+     var openDialogue = app.querySelector("[data-open-dialogue-rule]");
+@@ -2530,7 +2560,17 @@
+       if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); var action = fd.get("ruleId") ? "update-dialogue-rule" : "add-dialogue-rule"; run(async function(){ mergeActionState(await pageAction(action, fd)); ui.modal = null; await reload(); }); });
+     })();
+ 
+-    app.querySelectorAll("[data-toggle-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("toggle-regex-rule", { ruleId: btn.dataset.toggleRegexRule })); await reload(); }); }); });
++    app.querySelectorAll("[data-toggle-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(e){
++      e.preventDefault();
++      e.stopPropagation();
++      var id = btn.dataset.toggleRegexRule;
++      btn.classList.toggle("on");
++      runSoft(async function(){
++        mergeActionState(await pageAction("toggle-regex-rule", { ruleId: id }));
++        var rule = ((boot.settings && boot.settings.regexRules) || []).find(function(r){ return String(r.id) === String(id); });
++        if (rule) btn.classList.toggle("on", rule.enabled !== false);
++      });
++    }); });
+     app.querySelectorAll("[data-delete-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ run(async function(){ mergeActionState(await pageAction("delete-regex-rule", { ruleId: btn.dataset.deleteRegexRule })); await reload(); }); }); });
+     app.querySelectorAll("[data-edit-regex-rule]").forEach(function(btn){ btn.addEventListener("click", function(){ ui.modal = { type: "regex-rule", id: btn.dataset.editRegexRule }; render(); }); });
+     var openRegex = app.querySelector("[data-open-regex-rule]");
+--- a/assets/v2-style.css	2026-06-18 12:33:20.000000000 +0000
++++ b/assets/v2-style.css	2026-06-18 12:47:37.390322579 +0000
+@@ -1367,3 +1367,75 @@
+   content: none !important;
+   display: none !important;
+ }
++
++/* P0.4 interaction polish: keep composer menu above bubbles, preserve rule-list layout width,
++   and make AI bubbles visibly glassy without raising overall light level. */
++.composer {
++  position: relative !important;
++  z-index: 64 !important;
++  overflow: visible !important;
++}
++.composer-tools {
++  position: relative !important;
++  z-index: 66 !important;
++  overflow: visible !important;
++}
++.composer-popup {
++  z-index: 180 !important;
++  background:
++    radial-gradient(circle at 18% 0%, rgba(151,114,255,.16), transparent 42%),
++    linear-gradient(180deg, rgba(27,24,46,.96), rgba(13,12,24,.94)) !important;
++  backdrop-filter: blur(18px) saturate(1.16) !important;
++  -webkit-backdrop-filter: blur(18px) saturate(1.16) !important;
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.075),
++    0 20px 46px rgba(0,0,0,.46) !important;
++}
++.left-drawer > [data-dock-content],
++.right-inspector > [data-dock-content],
++.modal-card {
++  scrollbar-width: thin;
++  scrollbar-color: rgba(190,178,255,.36) rgba(255,255,255,.035);
++}
++.left-drawer > [data-dock-content] {
++  scrollbar-gutter: stable;
++}
++.left-drawer > [data-dock-content]::-webkit-scrollbar,
++.right-inspector > [data-dock-content]::-webkit-scrollbar,
++.modal-card::-webkit-scrollbar {
++  width: 6px;
++  height: 6px;
++}
++.left-drawer > [data-dock-content]::-webkit-scrollbar-track,
++.right-inspector > [data-dock-content]::-webkit-scrollbar-track,
++.modal-card::-webkit-scrollbar-track {
++  background: rgba(255,255,255,.025);
++}
++.left-drawer > [data-dock-content]::-webkit-scrollbar-thumb,
++.right-inspector > [data-dock-content]::-webkit-scrollbar-thumb,
++.modal-card::-webkit-scrollbar-thumb {
++  background: rgba(190,178,255,.32);
++  border-radius: 999px;
++}
++.message:not(.user):not(.error) {
++  background:
++    radial-gradient(circle at 18% 0%, rgba(168,138,255,.13), transparent 42%),
++    linear-gradient(180deg, rgba(28,26,45,.70), rgba(15,14,26,.66)) !important;
++  border-color: rgba(226,216,255,.21) !important;
++  backdrop-filter: blur(12px) saturate(1.14) !important;
++  -webkit-backdrop-filter: blur(12px) saturate(1.14) !important;
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.075),
++    inset 0 -1px 0 rgba(255,255,255,.018),
++    0 16px 36px rgba(0,0,0,.28),
++    0 0 18px rgba(var(--accent-rgb), .045) !important;
++}
++.message-row.assistant .message:hover,
++.message:not(.user):not(.error):hover {
++  border-color: rgba(226,216,255,.27) !important;
++  box-shadow:
++    inset 0 1px 0 rgba(255,255,255,.088),
++    inset 0 -1px 0 rgba(255,255,255,.022),
++    0 18px 40px rgba(0,0,0,.30),
++    0 0 24px rgba(var(--accent-rgb), .060) !important;
++}

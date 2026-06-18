@@ -121,6 +121,31 @@ import { createChat, getChat, writeChat } from "../lib/chats.js";
 }
 
 
+// ── save-ui-theme: dedicated theme action persists without touching other settings ──
+
+{
+  const ctx = await createTestCtx();
+  await ensureStore(ctx);
+  await writeSettings({
+    baseUrl: "https://api.theme-test.com/",
+    apiKey: "sk-theme-existing",
+    model: "theme-model",
+    uiTheme: "amethyst"
+  }, ctx);
+
+  const result = await handleAction({ action: "save-ui-theme", uiTheme: "iceblue" }, ctx);
+  assert.equal(result?.type, "ajax-ok");
+  assert.equal(result?.data?.uiTheme, "iceblue");
+
+  const settings = await readSettings(ctx);
+  assert.equal(settings.uiTheme, "iceblue");
+  assert.equal(settings.apiKey, "sk-theme-existing", "theme action must not clear existing api key");
+  assert.equal(settings.model, "theme-model", "theme action must not rewrite model settings");
+
+  console.log("  save-ui-theme persists only theme: ok");
+}
+
+
 // ── save-context-memory: story summary is scoped to active chat ──
 
 {

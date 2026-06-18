@@ -1,0 +1,123 @@
+diff --git a/assets/v2-app.js b/assets/v2-app.js
+index 6ba9aaf..b5f25a0 100644
+--- a/assets/v2-app.js
++++ b/assets/v2-app.js
+@@ -1071,8 +1071,18 @@
+   function renderBrand() {
+     return '<div class="brand-card"><div class="brand-title">Hana Tavern 🍷</div><div class="brand-sub">嘘，ta们正在里面等你。</div></div>';
+   }
++  function sidebarLayoutIcon(extraClass) {
++    return '<svg class="sidebar-layout-icon ' + attr(extraClass || '') + '" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
++      '<rect x="4.75" y="5" width="14.5" height="14" rx="2.25" fill="none" stroke="currentColor" stroke-width="1.7"></rect>' +
++      '<path d="M9.25 5v14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>' +
++      '</svg>';
++  }
++  function renderLeftDockToggle() {
++    return '<button type="button" class="nav-dock-toggle' + (ui.leftDockOpen ? ' open' : '') + '" data-toggle-left-dock aria-label="' + (ui.leftDockOpen ? '隐藏左侧栏' : '显示左侧栏') + '" title="' + (ui.leftDockOpen ? '隐藏左侧栏' : '显示左侧栏') + '">' + sidebarLayoutIcon('left-icon') + '</button>';
++  }
+   function renderNavRail() {
+     return '<nav class="nav-rail" aria-label="Hana Tavern 导航">' +
++      renderLeftDockToggle() +
+       '<button class="nav-btn ' + (ui.tab === 'settings' ? 'active' : '') + '" data-tab="settings"><span class="nav-icon">⚙️</span><span class="nav-label">设置</span></button>' +
+       '<button class="nav-btn ' + (ui.tab === 'single' ? 'active' : '') + '" data-tab="single"><span class="nav-icon">💬</span><span class="nav-label">单聊</span></button>' +
+       '<button class="nav-btn ' + (ui.tab === 'rooms' ? 'active' : '') + '" data-tab="rooms"><span class="nav-icon">🏠</span><span class="nav-label">房间</span></button>' +
+@@ -1488,13 +1498,12 @@
+   }
+ 
+   function renderSideDockToggles() {
+-    return '<button type="button" class="sidebar-toggle sidebar-toggle-left' + (ui.leftDockOpen ? ' open' : '') + '" data-toggle-left-dock title="' + (ui.leftDockOpen ? '隐藏左侧栏' : '显示左侧栏') + '">' + (ui.leftDockOpen ? '‹' : '☰') + '</button>' +
+-      '<button type="button" class="sidebar-toggle sidebar-toggle-right' + (ui.rightDockOpen ? ' open' : '') + '" data-toggle-right-dock title="' + (ui.rightDockOpen ? '隐藏右侧栏' : '显示右侧栏') + '">' + (ui.rightDockOpen ? '›' : '☰') + '</button>';
++    return '<button type="button" class="right-dock-toggle' + (ui.rightDockOpen ? ' open' : '') + '" data-toggle-right-dock aria-label="' + (ui.rightDockOpen ? '隐藏右侧面板' : '显示右侧面板') + '" title="' + (ui.rightDockOpen ? '隐藏右侧面板' : '显示右侧面板') + '">' + sidebarLayoutIcon('right-icon') + '</button>';
+   }
+   function renderShell() {
+     if (isWidget) return '<div class="widget-shell">' + renderCenter() + '</div>';
+     return '<div class="tavern-shell ' + (ui.leftDockOpen ? 'left-open' : 'left-closed') + ' ' + (ui.rightDockOpen ? 'right-open' : 'right-closed') + '" data-dock="' + attr(ui.tab) + '">' +
+-      '<div class="left-wing">' + renderLeftDrawer() + renderNavRail() + '</div>' +
++      '<div class="left-wing">' + renderNavRail() + renderLeftDrawer() + '</div>' +
+       renderCenter() +
+       '<div class="right-wing">' + renderRightInspector() + '</div>' +
+       renderSideDockToggles() + renderModal() + '</div>';
+diff --git a/assets/v2-style.css b/assets/v2-style.css
+index b48588f..e2eaf3b 100644
+--- a/assets/v2-style.css
++++ b/assets/v2-style.css
+@@ -97,21 +97,24 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
+ .tavern-shell[data-dock="settings"] {
+   --left-slot-width: calc(var(--settings-drawer-width) + var(--nav-rail-width) + 1px);
+ }
+-.left-wing { display: flex; min-width: 0; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); transition: transform .18s ease, opacity .18s ease, visibility .18s ease; will-change: transform, opacity; }
+-.tavern-shell.left-closed .left-wing { transform: translateX(calc(-1 * var(--left-slot-width))); opacity: 0; visibility: hidden; pointer-events: none; }
+-.left-drawer { width: var(--left-drawer-width); min-width: var(--left-drawer-width); height: 100%; overflow: hidden; background: var(--panel); }
++.left-wing { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: var(--nav-rail-width) minmax(0, 1fr); min-width: 0; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); overflow: hidden; }
++.left-drawer { grid-column: 2; width: var(--left-drawer-width); min-width: var(--left-drawer-width); height: 100%; overflow: hidden; background: var(--panel); transition: transform .18s ease, opacity .18s ease, visibility .18s ease; will-change: transform, opacity; }
+ .left-drawer.settings-drawer { width: var(--settings-drawer-width); min-width: var(--settings-drawer-width); }
++.tavern-shell.left-closed .left-drawer { transform: translateX(-12px); opacity: 0; visibility: hidden; pointer-events: none; }
+ .left-drawer > [data-dock-content] { height: 100%; overflow-y: auto; overflow-x: hidden; padding: var(--panel-padding); }
+-.nav-rail { width: var(--nav-rail-width); min-width: var(--nav-rail-width); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0; background: #181827; border-left: 1px solid var(--line); }
++.nav-rail { grid-column: 1; width: var(--nav-rail-width); min-width: var(--nav-rail-width); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0 12px; background: #181827; border-right: 1px solid var(--line); }
+ .nav-btn { width: calc(var(--nav-rail-width) - 8px); min-height: 42px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: transparent; border: 1px solid transparent; border-radius: 9px; color: var(--muted); }
++.nav-dock-toggle { width: calc(var(--nav-rail-width) - 12px); min-height: 30px; height: 30px; margin: 0 0 6px; padding: 0; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; background: rgba(255,255,255,.035); color: rgba(235,232,255,.80); box-shadow: 0 8px 20px rgba(0,0,0,.18); }
++.nav-dock-toggle:hover { color: var(--text); border-color: rgba(var(--accent-rgb),.48); background: rgba(var(--accent-rgb),.12); }
++.nav-dock-toggle.open .sidebar-layout-icon.left-icon { opacity: .96; }
+ .nav-btn:hover { background: rgba(var(--accent-rgb), .08); color: var(--text); }
+ .nav-btn.active { color: var(--accent-strong); background: rgba(var(--accent-rgb), .14); border-color: rgba(var(--accent-rgb), .22); }
+ .nav-icon { font-size: 18px; line-height: 1; }
+ .nav-label { font-size: 10px; line-height: 1; }
+-.right-wing { min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); transition: transform .18s ease, opacity .18s ease, visibility .18s ease; will-change: transform, opacity; }
+-.tavern-shell.right-closed .right-wing { transform: translateX(var(--right-slot-width)); opacity: 0; visibility: hidden; pointer-events: none; }
++.right-wing { grid-column: 3; grid-row: 1; min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); transition: transform .18s ease, opacity .18s ease, visibility .18s ease; will-change: transform, opacity; }
++.tavern-shell.right-closed .right-wing { transform: translateX(12px); opacity: 0; visibility: hidden; pointer-events: none; }
+ .right-inspector { width: var(--right-inspector-width); height: 100%; overflow: hidden; background: var(--panel); }
+-.right-inspector > [data-dock-content] { height: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; padding: var(--panel-padding); }
++.right-inspector > [data-dock-content] { height: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; padding: calc(var(--panel-padding) + 34px) var(--panel-padding) var(--panel-padding); }
+ 
+ .brand-card { border: 1px solid rgba(var(--accent-rgb), .38); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; background: linear-gradient(180deg, rgba(var(--accent-rgb), .10), rgba(255,255,255,.02)); }
+ .brand-title { font-size: 20px; font-weight: 850; font-style: italic; letter-spacing: .02em; }
+@@ -162,7 +165,7 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
+ .room-x:hover { background: rgba(255,255,255,.06); color: #ffb4b4; }
+ .mode-badge { flex: 0 0 auto; padding: 1px 7px; border-radius: 6px; background: rgba(255,255,255,.08); color: var(--accent-strong); font-size: 11px; font-weight: 650; }
+ 
+-.center-chat { min-width: 0; min-height: 0; position: relative; overflow: hidden; background: #090912; isolation: isolate; }
++.center-chat { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; background: #090912; isolation: isolate; }
+ .chat-foreground { position: relative; z-index: 1; min-width: 0; min-height: 0; height: 100%; display: grid; grid-template-rows: var(--chat-header-height) minmax(0,1fr) auto; background: rgba(5,5,10,.46); backdrop-filter: blur(18px); }
+ .chat-ambient-backdrop { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background: #090912; }
+ .chat-ambient-backdrop::before {
+@@ -180,14 +183,12 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
+ }
+ .room-chat .chat-foreground { background: rgba(5,5,10,.34); backdrop-filter: blur(10px); }
+ .room-chat .chat-ambient-backdrop::before { inset: -18px; filter: blur(20px) brightness(.72) saturate(1.12); opacity: .88; }
+-.sidebar-toggle { position: absolute; z-index: 35; top: 12px; width: 28px; height: 28px; min-height: 28px; padding: 0; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.12); border-radius: 9px; background: rgba(18,18,29,.78); color: var(--muted); box-shadow: 0 8px 24px rgba(0,0,0,.24); backdrop-filter: blur(12px); font-size: 16px; line-height: 1; }
+-.sidebar-toggle:hover { color: var(--text); border-color: rgba(var(--accent-rgb),.42); background: rgba(var(--accent-rgb),.12); }
+-.sidebar-toggle-left { left: 10px; }
+-.sidebar-toggle-right { right: 10px; }
+-.tavern-shell.left-open .sidebar-toggle-left { left: calc(var(--left-drawer-width) + var(--nav-rail-width) + 10px); }
+-.tavern-shell.left-open .sidebar-toggle-left { left: calc(var(--left-drawer-width) + var(--nav-rail-width) + 10px); }
+-.tavern-shell[data-dock="settings"].left-open .sidebar-toggle-left { left: calc(var(--settings-drawer-width) + var(--nav-rail-width) + 10px); }
+-.tavern-shell.right-open .sidebar-toggle-right { right: calc(var(--right-inspector-width) + 10px); }
++.right-dock-toggle { grid-column: 3; grid-row: 1; align-self: start; z-index: 36; width: 30px; height: 30px; min-height: 30px; padding: 0; margin-top: 10px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; background: rgba(18,18,29,.78); color: rgba(235,232,255,.80); box-shadow: 0 8px 24px rgba(0,0,0,.24); backdrop-filter: blur(12px); line-height: 1; transition: margin .18s ease, background .15s ease, border-color .15s ease, color .15s ease; }
++.right-dock-toggle:hover { color: var(--text); border-color: rgba(var(--accent-rgb),.48); background: rgba(var(--accent-rgb),.12); }
++.tavern-shell.right-open .right-dock-toggle { justify-self: start; margin-left: 10px; }
++.tavern-shell.right-closed .right-dock-toggle { justify-self: end; margin-right: 10px; }
++.sidebar-layout-icon { display: block; }
++.sidebar-layout-icon.right-icon { transform: scaleX(-1); }
+ .center-chat.single-chat, .center-chat.room-chat { grid-template-rows: var(--single-chat-header-height) minmax(0,1fr) auto; }
+ .chat-header { position: relative; z-index: 16; height: var(--chat-header-height); display: grid; grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr); align-items: center; padding: 0 18px; border-bottom: 1px solid var(--line-soft); background: rgba(10,10,16,.82); backdrop-filter: blur(18px); box-shadow: 0 8px 18px rgba(0,0,0,.22); overflow: visible; }
+ .single-chat .chat-header, .room-chat .chat-header { height: var(--single-chat-header-height); }
+@@ -484,11 +485,12 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
+ .v2-widget .send-icon { transform: rotate(-45deg) scale(.92); }
+ 
+ @media (max-width: 1100px) {
+-  .tavern-shell { grid-template-columns: var(--nav-rail-width) 1fr; }
+-  .left-drawer, .right-wing { display: none; }
+-  .left-wing { width: var(--nav-rail-width); }
+-  .tavern-shell.left-closed .left-wing { transform: none; opacity: 1; visibility: visible; pointer-events: auto; }
+-  .tavern-shell.right-closed .right-wing { transform: none; opacity: 1; visibility: visible; pointer-events: auto; }
++  .tavern-shell { --left-slot-width: var(--nav-rail-width); --right-slot-width: 0px; grid-template-columns: var(--nav-rail-width) 1fr; }
++  .tavern-shell[data-dock="settings"] { --left-slot-width: var(--nav-rail-width); }
++  .left-drawer, .right-wing, .right-dock-toggle { display: none; }
++  .left-wing { grid-template-columns: var(--nav-rail-width); width: var(--nav-rail-width); }
++  .center-chat { grid-column: 2; }
++  .tavern-shell.left-closed .left-drawer { transform: none; opacity: 1; visibility: visible; pointer-events: auto; }
+ }
+ @media (max-width: 720px) {
+   .chat-header { grid-template-columns: 1fr auto 1fr; padding: 0 10px; }
