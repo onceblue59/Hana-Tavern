@@ -572,15 +572,6 @@ label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; }
   background-origin: padding-box, border-box !important;
   box-shadow: 0 0 12px rgba(255,215,0,.50), inset 0 0 18px rgba(255,220,90,.06) !important;
 }
-.composer.narration-mode textarea:focus {
-  border: 2px solid transparent !important;
-  background:
-    linear-gradient(180deg, rgba(30,25,16,.72), rgba(19,16,14,.72)),
-    linear-gradient(90deg, #B8962E, #FFEDB0, #E8C551, #B8962E) !important;
-  background-clip: padding-box, border-box !important;
-  background-origin: padding-box, border-box !important;
-  box-shadow: 0 0 18px rgba(255,215,0,.65), 0 0 28px rgba(255,215,0,.12) !important;
-}
 .composer.narration-mode .send-btn { color: #fff6d6; border-color: rgba(var(--mode-narrator-rgb),.80); background: linear-gradient(180deg, #c99a43, #7a5520); box-shadow: 0 0 18px rgba(var(--mode-narrator-rgb),.18); }
 .composer.narration-mode .send-btn:hover { border-color: rgba(var(--mode-narrator-rgb),.92); background: linear-gradient(180deg, #d9ad59, #8b6429); box-shadow: 0 0 24px rgba(var(--mode-narrator-rgb),.28); }
 .message-row.narration { display: grid; grid-template-columns: minmax(0, 760px); justify-content: center; align-self: stretch; width: 100%; max-width: 100%; box-sizing: border-box; gap: 6px; margin: 12px 0; padding: 0 16px; }
@@ -2263,6 +2254,7 @@ html[data-theme="ember"] {
   min-height: 36px !important;
   height: 36px !important;
   border-radius: 3px 0 0 3px !important;
+  border-width: 3px !important;
   border-right: 0 !important;
   margin: 0 !important;
   padding: 0 !important;
@@ -2308,6 +2300,7 @@ html[data-theme="ember"] {
   width: 50px !important;
   min-height: 36px !important;
   height: 36px !important;
+  border-width: 3px !important;
   border-left: 0 !important;
   border-radius: 0 3px 3px 0 !important;
   margin: 0 !important;
@@ -2328,30 +2321,24 @@ html[data-theme="ember"] {
 }
 .composer.narration-mode textarea,
 .composer.narration-mode textarea:focus {
-  border-width: 1px !important;
-  border-style: solid !important;
-  border-color: rgba(var(--mode-narrator-rgb), .76) !important;
-  background:
-    radial-gradient(circle at 16% 0%, rgba(var(--mode-narrator-rgb), .050), transparent 46%),
-    linear-gradient(180deg, rgba(14, 13, 18, .94), rgba(9, 9, 14, .96)) !important;
+  border: 1px solid rgba(255,217,138,.62) !important;
+  background: rgba(10,10,16,.82) !important;
   background-clip: padding-box !important;
-  background-origin: padding-box !important;
   color: var(--text) !important;
   box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.055),
-    inset 0 0 12px rgba(0,0,0,.20),
-    0 0 16px rgba(var(--mode-narrator-rgb), .13) !important;
+    inset 0 1px 0 rgba(255,255,255,.05),
+    0 0 0 1px rgba(255,217,138,.45),
+    0 0 18px rgba(214,168,79,.22) !important;
 }
 .composer.narration-mode textarea:focus {
-  border-color: rgba(var(--mode-narrator-rgb), .90) !important;
+  border-color: rgba(255,217,138,.85) !important;
   box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.065),
-    inset 0 0 12px rgba(0,0,0,.18),
-    0 0 0 1px rgba(var(--mode-narrator-rgb), .28),
-    0 0 20px rgba(var(--mode-narrator-rgb), .18) !important;
+    inset 0 1px 0 rgba(255,255,255,.06),
+    0 0 0 1px rgba(255,217,138,.60),
+    0 0 24px rgba(214,168,79,.32) !important;
 }
 .composer.narration-mode textarea::placeholder {
-  color: rgba(243, 216, 154, .44) !important;
+  color: rgba(243,216,154,.44) !important;
 }
 .composer.narration-mode .send-btn,
 .composer.narration-mode .send-btn:not(:disabled) {
