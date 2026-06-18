@@ -129,30 +129,12 @@
   }
 
   function triggerFileDownload(url, fileName) {
-    fetch(url).then(function(res){
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      return res.blob();
-    }).then(function(blob){
-      var blobUrl = URL.createObjectURL(blob);
-      var a = document.createElement("a");
-      a.href = blobUrl;
-      a.download = fileName || "download";
-      a.style.display = "none";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(function(){ URL.revokeObjectURL(blobUrl); }, 10000);
-    }).catch(function(err){
-      console.warn("[tavern] download failed, falling back to direct navigation", err);
-      var a = document.createElement("a");
-      a.href = url;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.style.display = "none";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    });
+    var iframe = document.createElement("iframe");
+    iframe.style.display = "none";
+    iframe.setAttribute("aria-hidden", "true");
+    document.body.appendChild(iframe);
+    iframe.src = url;
+    setTimeout(function(){ try { iframe.remove(); } catch (_) {} }, 60000);
   }
   function triggerCharacterExportDownload(characterId, format, fileName) {
     var url = routeUrl("/character-export/" + encodeURIComponent(characterId) + "/" + encodeURIComponent(format || "json") + "?v=" + encodeURIComponent(Date.now()));
