@@ -1770,8 +1770,7 @@
       var data = await pageAction("send-room-message", { roomId: activeRoomId(), message: text, messageKind: ui.inputMode === "narration" ? "narration" : "character" });
       ui.roomDraft = "";
       mergeActionState(data); render(); scrollDown(true);
-      var speaker = roomCurrentSpeaker() || roomSpeakableMembers()[0] || null;
-      await runRoomReplyPlan(false, speaker && speaker.id ? { targetSpeakerId: speaker.id } : {});
+      await runRoomReplyPlan(false, {});
     });
   }
   function roomReplyPlan(extra) {
