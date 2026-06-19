@@ -2,6 +2,7 @@
 
 const { readSettings, paths } = await import("../lib/store.js");
 const { getCharacter } = await import("../lib/characters.js");
+const { getChat } = await import("../lib/chats.js");
 const { characterExportJsonBuffer, characterExportPngBuffer, safeExportFileName } = await import("../lib/character-export.js");
 const { getRoom } = await import("../lib/rooms.js");
 const { getWorldBookBook, listWorldBookEntries, listWorldBooks } = await import("../lib/world-book.js");
@@ -17,6 +18,37 @@ function worldBookExportJsonBuffer(books = [], entries = []) {
     books,
     entries
   }, null, 2), "utf8");
+}
+
+function exportStamp() {
+  return new Date().toISOString().replace(/[:.]/g, "-");
+}
+
+function chatExportJsonBuffer(chats = []) {
+  return Buffer.from(JSON.stringify({
+    kind: "HanaChatExport",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    chats
+  }, null, 2), "utf8");
+}
+
+function roomMessagesExportJsonBuffer(room = {}) {
+  return Buffer.from(JSON.stringify({
+    kind: "HanaRoomMessagesExport",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    room,
+    messages: Array.isArray(room.messages) ? room.messages : []
+  }, null, 2), "utf8");
+}
+
+async function writeExportFile(ctx, fileName, buffer) {
+  const exportDir = join(paths(ctx).root, "exports");
+  await mkdir(exportDir, { recursive: true });
+  const filePath = join(exportDir, fileName);
+  await writeFile(filePath, buffer);
+  return filePath;
 }
 
 export default function registerAssetRoutes(app, ctx = {}) {
@@ -101,6 +133,47 @@ export default function registerAssetRoutes(app, ctx = {}) {
     } catch (error) {
       ctx.log?.error?.("[tavern] character export failed", error?.stack || error?.message || String(error));
       return c.body("Character export failed", 500);
+    }
+  });
+
+  app.post("/chat-export/save", async (c) => {
+    try {
+      const body = await c.req.json();
+      const rawIds = Array.isArray(body?.chatIds) ? body.chatIds : [body?.chatId];
+      const chatIds = [...new Set(rawIds.map((id) => String(id || "").trim()).filter(Boolean))];
+      if (!chatIds.length) return c.json({ ok: false, error: "请选择要导出的聊天记录" }, 400);
+      const chats = [];
+      for (const chatId of chatIds) {
+        const chat = await getChat(chatId, ctx);
+        if (chat) chats.push(chat);
+      }
+      if (!chats.length) return c.json({ ok: false, error: "未找到可导出的聊天记录" }, 404);
+      const fileName = chats.length === 1
+        ? `hana-chat-${safeExportFileName(chats[0].title || chats[0].characterName || chats[0].id, "chat")}.json`
+        : `hana-chat-export-${exportStamp()}.json`;
+      const filePath = await writeExportFile(ctx, fileName, chatExportJsonBuffer(chats));
+      ctx.log?.info?.("[tavern] chat export saved", filePath);
+      return c.json({ ok: true, path: filePath, fileName, count: chats.length });
+    } catch (error) {
+      ctx.log?.error?.("[tavern] chat export save failed", error?.stack || error?.message || String(error));
+      return c.json({ ok: false, error: String(error?.message || error) }, 500);
+    }
+  });
+
+  app.post("/room-export/save", async (c) => {
+    try {
+      const body = await c.req.json();
+      const roomId = String(body?.roomId || "").trim();
+      if (!roomId) return c.json({ ok: false, error: "参数不完整：roomId" }, 400);
+      const room = await getRoom(roomId, ctx);
+      if (!room) return c.json({ ok: false, error: "房间不存在" }, 404);
+      const fileName = `hana-room-${safeExportFileName(room.name || room.title || room.id, "room")}.json`;
+      const filePath = await writeExportFile(ctx, fileName, roomMessagesExportJsonBuffer(room));
+      ctx.log?.info?.("[tavern] room export saved", filePath);
+      return c.json({ ok: true, path: filePath, fileName, count: Array.isArray(room.messages) ? room.messages.length : 0 });
+    } catch (error) {
+      ctx.log?.error?.("[tavern] room export save failed", error?.stack || error?.message || String(error));
+      return c.json({ ok: false, error: String(error?.message || error) }, 500);
     }
   });
 

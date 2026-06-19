@@ -13,8 +13,8 @@ import registerWidgetRoutes from "../routes/widget-routes.js";
 import registerAssetRoutes from "../routes/asset-routes.js";
 import { ensureStore, resetPaths, writeState, readState, paths, writeJson } from "../lib/store.js";
 import { createCharacter } from "../lib/characters.js";
-import { createChat } from "../lib/chats.js";
-import { createRoom } from "../lib/rooms.js";
+import { createChat, writeChat } from "../lib/chats.js";
+import { createRoom, writeRoom } from "../lib/rooms.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(__dirname, "..");
@@ -102,6 +102,59 @@ async function text(res) {
   console.log("  GET /widget V2 shell: ok");
 }
 
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "导出角色", prompt: "test" }, ctx);
+  const chat = await createChat(character, ctx);
+  const savedChat = {
+    ...chat,
+    title: "导出聊天",
+    messages: [{ id: "m1", role: "user", content: "聊天导出测试", createdAt: "2026-06-19T00:00:00.000Z" }]
+  };
+  await writeChat(savedChat, ctx);
+  const app = await createApp(ctx);
+  const res = await app.request("http://localhost/chat-export/save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chatIds: [chat.id] })
+  });
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.count, 1);
+  const exported = JSON.parse(await fs.readFile(json.path, "utf8"));
+  assert.equal(exported.kind, "HanaChatExport");
+  assert.equal(exported.chats[0].messages[0].content, "聊天导出测试");
+  assert.ok(json.path.includes(path.join(paths(ctx).root, "exports")), "chat export is saved under data exports");
+  console.log("  POST /chat-export/save direct file export: ok");
+}
+
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "房间成员", prompt: "test" }, ctx);
+  const room = await createRoom({ name: "导出房间", memberIds: [character.id] }, ctx);
+  const savedRoom = await writeRoom({
+    ...room,
+    messages: [{ id: "rm1", role: "user", speakerId: "__user", speakerName: "你", content: "房间导出测试", createdAt: "2026-06-19T00:00:00.000Z" }]
+  }, ctx);
+  const app = await createApp(ctx);
+  const res = await app.request("http://localhost/room-export/save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ roomId: savedRoom.id })
+  });
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.count, 1);
+  const exported = JSON.parse(await fs.readFile(json.path, "utf8"));
+  assert.equal(exported.kind, "HanaRoomMessagesExport");
+  assert.equal(exported.messages[0].content, "房间导出测试");
+  assert.ok(json.path.includes(path.join(paths(ctx).root, "exports")), "room export is saved under data exports");
+  console.log("  POST /room-export/save direct file export: ok");
+}
 
 
 {
