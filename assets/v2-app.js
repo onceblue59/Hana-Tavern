@@ -2496,7 +2496,11 @@
           var res = await fetch(routeUrl("/chat-export/save"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatIds: ids }) });
           var json = await res.json();
           if (json.ok) {
-            ui.chatHistoryExportStatus = "已保存到 " + json.fileName;
+            var shortPath = json.fileName;
+            var parts = json.path.split("\\");
+            var idx = parts.lastIndexOf("exports");
+            if (idx >= 0 && idx < parts.length - 1) shortPath = parts.slice(idx).join("\\");
+            ui.chatHistoryExportStatus = "已保存到 " + shortPath;
             ui.chatHistoryExportFullPath = json.path;
           } else {
             ui.chatHistoryExportStatus = "导出失败：" + (json.error || "未知错误");
@@ -2525,7 +2529,11 @@
           var res = await fetch(routeUrl("/room-export/save"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ roomId: boot.activeRoom.id }) });
           var json = await res.json();
           if (json.ok) {
-            ui.chatHistoryExportStatus = "已保存到 " + json.fileName;
+            var shortPath = json.fileName;
+            var parts = json.path.split("\\");
+            var idx = parts.lastIndexOf("exports");
+            if (idx >= 0 && idx < parts.length - 1) shortPath = parts.slice(idx).join("\\");
+            ui.chatHistoryExportStatus = "已保存到 " + shortPath;
             ui.chatHistoryExportFullPath = json.path;
           } else {
             ui.chatHistoryExportStatus = "导出失败：" + (json.error || "未知错误");
