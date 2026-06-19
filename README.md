@@ -1,6 +1,6 @@
 # Hana Tavern 
 
-Hana Tavern 是一个嵌入在 Hana agent中的文字角色扮演聊天插件，灵感来自 TavernAI / SillyTavern。它让你可以创建/导入角色卡、和 AI 角色对话、开房间多人聊天，所有的角色数据和聊天记录都存储在本地。
+Hana Tavern 是一个嵌入在 [HanaAgent](https://github.com/liliMozi/openhanako)（OpenHanako）中的文字角色扮演聊天插件，灵感来自 TavernAI / SillyTavern。它让你可以创建/导入角色卡、和 AI 角色对话、开房间多人聊天，所有的角色数据和聊天记录都存储在本地。
 
 ---
 
