@@ -99,22 +99,27 @@ export async function handleChatAction(action, body, ctx = {}) {
     try { parsed = JSON.parse(raw); } catch { throw new Error("聊天记录 JSON 格式无效。"); }
     const sources = Array.isArray(parsed?.chats) ? parsed.chats : (parsed?.chat ? [parsed.chat] : [parsed]);
     const importedChats = [];
-    for (const source of sources) {
-      const charId = source.characterId || defaultCharId;
-      const character = await getCharacter(charId, ctx);
-      if (!character) continue;
-      const messages = normalizeImportedMessages(source?.messages || []);
-      if (!messages.length) continue;
-      const chat = await createChat(character, ctx);
-      const imported = {
-        ...chat,
-        title: String(source?.title || `${character.name} / 导入 ${new Date().toLocaleString("zh-CN", { hour12: false })}`),
-        messages,
-        contextMemory: source?.contextMemory || {},
-        updatedAt: nowIso()
-      };
-      await writeChat(imported, ctx);
-      importedChats.push(imported);
+    for (let i = 0; i < sources.length; i++) {
+      const source = sources[i];
+      try {
+        const charId = source.characterId || defaultCharId;
+        const character = await getCharacter(charId, ctx);
+        if (!character) { ctx.log?.info?.("[tavern] import-chat skip: character not found", charId); continue; }
+        const messages = normalizeImportedMessages(source?.messages || []);
+        if (!messages.length) { ctx.log?.info?.("[tavern] import-chat skip: no messages", source?.id); continue; }
+        const chat = await createChat(character, ctx);
+        const imported = {
+          ...chat,
+          title: String(source?.title || `${character.name} / 导入 ${new Date().toLocaleString("zh-CN", { hour12: false })}`),
+          messages,
+          contextMemory: source?.contextMemory || {},
+          updatedAt: nowIso()
+        };
+        await writeChat(imported, ctx);
+        importedChats.push(imported);
+      } catch (e) {
+        ctx.log?.error?.("[tavern] import-chat item error:", source?.id, String(e?.message || e));
+      }
     }
     if (!importedChats.length) throw new Error("未找到可导入的聊天记录。");
     const last = importedChats[importedChats.length - 1];
