@@ -634,7 +634,7 @@ button.history-row:hover { border-color: rgba(var(--accent-rgb),.34); background
 .history-select-all { display: inline-flex; grid-template-columns: none; align-items: center; gap: 6px; width: auto; }
 .history-select-all input { width: auto; }
 .history-spacer { flex: 1; }
-.history-export-status { flex: 1 1 100%; min-width: 180px; color: var(--muted); font-size: 11px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-export-status { margin-top: 6px; padding: 2px 0; color: var(--muted); font-size: 11px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
 .v2-widget .composer { grid-template-columns: 20px minmax(0, 1fr) 20px; gap: 4px; padding: 4px 8px 6px; }
 .v2-widget .composer-menu-btn { width: 20px; min-height: 20px; font-size: 14px; border-radius: 6px; }
 .v2-widget .composer-popup { width: 200px; }

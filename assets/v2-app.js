@@ -107,6 +107,7 @@
     worldBookMenuOpen: false,
     worldBookExportStatus: "",
     chatHistoryExportStatus: "",
+    chatHistoryExportFullPath: "",
     pendingTheme: ""
   };
 
@@ -1549,16 +1550,16 @@
           var sessionRows = roomSessions.map(function(session){
             return '<button type="button" class="history-row room-history-row" data-select-room-chat="' + attr(session.id) + '"><span class="history-dot">旧</span><div class="history-main"><strong>' + h(roomChatTitle(session)) + '</strong><span>' + h(shortDate(session.updatedAt || session.createdAt)) + ' · ' + h(session.messageCount || ((session.messages || []).length)) + ' 条</span><small>' + h(roomChatPreview(session)) + '</small></div></button>';
           }).join("");
-          var roomExportStatus = ui.chatHistoryExportStatus ? '<span class="history-export-status">' + h(ui.chatHistoryExportStatus) + '</span>' : '';
-          body = '<div class="chat-history-modal room-history-modal"><div class="history-list">' + currentRow + (sessionRows || '<div class="empty slim">暂无归档的旧房间聊天。</div>') + '</div><div class="history-footer"><button type="button" class="button" data-export-room-history>导出当前房间记录</button><button type="button" class="button danger" data-new-room-chat>新建房间聊天</button><button type="button" class="button" data-import-room-history>导入</button><input type="file" hidden accept=".json,application/json,text/json" data-room-history-import-input>' + roomExportStatus + '</div></div>';
+          var roomExportStatus = ui.chatHistoryExportStatus ? '<div class="history-export-status" title="' + attr(ui.chatHistoryExportFullPath || "") + '">✅ ' + h(ui.chatHistoryExportStatus) + '</div>' : '';
+          body = '<div class="chat-history-modal room-history-modal"><div class="history-list">' + currentRow + (sessionRows || '<div class="empty slim">暂无归档的旧房间聊天。</div>') + '</div><div class="history-footer"><button type="button" class="button" data-export-room-history>导出当前房间记录</button><button type="button" class="button danger" data-new-room-chat>新建房间聊天</button><button type="button" class="button" data-import-room-history>导入</button><input type="file" hidden accept=".json,application/json,text/json" data-room-history-import-input></div>' + roomExportStatus + '</div>';
         } else {
           body = '<div class="empty slim">请先选择房间。</div>';
         }
       } else {
         var chats = boot.chats || [];
         var rows = chats.map(function(chat){ var active = boot.activeChat && boot.activeChat.id === chat.id; return '<label class="history-row' + (active ? ' active' : '') + '"><input type="checkbox" data-history-chat-check value="' + attr(chat.id) + '"><button type="button" class="history-main" data-select-chat-history="' + attr(chat.id) + '"><strong>' + h(chat.title || "未命名聊天") + '</strong><span>' + h(shortDate(chat.updatedAt || chat.createdAt)) + '</span><small>' + h(chatPreview(chat)) + '</small></button><button type="button" class="history-delete" data-delete-chat-history="' + attr(chat.id) + '">×</button></label>'; }).join("") || '<div class="empty slim">暂无聊天记录。</div>';
-        var chatExportStatus = ui.chatHistoryExportStatus ? '<span class="history-export-status">' + h(ui.chatHistoryExportStatus) + '</span>' : '';
-        body = '<div class="chat-history-modal"><div class="history-list">' + rows + '</div><div class="history-footer"><label class="history-select-all"><input type="checkbox" data-history-select-all> 全选</label><button type="button" class="button" data-export-selected-chats>导出</button><button type="button" class="button danger" data-delete-selected-chats>删除</button><span class="history-spacer"></span><button type="button" class="button" data-import-chat-history>导入</button><input type="file" hidden accept=".json,application/json,text/json" data-chat-history-import-input>' + chatExportStatus + '</div></div>';
+        var chatExportStatus = ui.chatHistoryExportStatus ? '<div class="history-export-status" title="' + attr(ui.chatHistoryExportFullPath || "") + '">✅ ' + h(ui.chatHistoryExportStatus) + '</div>' : '';
+        body = '<div class="chat-history-modal"><div class="history-list">' + rows + '</div><div class="history-footer"><label class="history-select-all"><input type="checkbox" data-history-select-all> 全选</label><button type="button" class="button" data-export-selected-chats>导出</button><button type="button" class="button danger" data-delete-selected-chats>删除</button><span class="history-spacer"></span><button type="button" class="button" data-import-chat-history>导入</button><input type="file" hidden accept=".json,application/json,text/json" data-chat-history-import-input></div>' + chatExportStatus + '</div>';
       }
     } else if (modal.type === "confirm") {
       title = modal.title || "确认";
@@ -1981,7 +1982,7 @@
     app.querySelectorAll("[data-set-input-mode]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.inputMode = btn.dataset.setInputMode === "narration" ? "narration" : "character"; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-open-context-memory]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "context-memory" }; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-open-new-act]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "new-act" }; ui.composerMenuOpen = false; render(); }); });
-    app.querySelectorAll("[data-open-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "chat-history" }; ui.chatHistoryExportStatus = ""; ui.composerMenuOpen = false; render(); }); });
+    app.querySelectorAll("[data-open-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "chat-history" }; ui.chatHistoryExportStatus = ""; ui.chatHistoryExportFullPath = ""; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-composer-new-chat]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.composerMenuOpen = false; run(async function(){ if (currentMode() === "room") { mergeActionState(await pageAction("new-room-chat", { roomId: boot.activeRoom && boot.activeRoom.id || "" })); ui.tab = "rooms"; } else { mergeActionState(await pageAction("new-chat", { characterId: boot.activeCharacter && boot.activeCharacter.id || "" })); ui.tab = "single"; } await reload(); }); }); });
 
     ;(function(){
@@ -2495,7 +2496,8 @@
           var res = await fetch(routeUrl("/chat-export/save"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatIds: ids }) });
           var json = await res.json();
           if (json.ok) {
-            ui.chatHistoryExportStatus = "已保存到 " + json.path;
+            ui.chatHistoryExportStatus = "已保存到 " + json.fileName;
+            ui.chatHistoryExportFullPath = json.path;
           } else {
             ui.chatHistoryExportStatus = "导出失败：" + (json.error || "未知错误");
           }
@@ -2523,7 +2525,8 @@
           var res = await fetch(routeUrl("/room-export/save"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ roomId: boot.activeRoom.id }) });
           var json = await res.json();
           if (json.ok) {
-            ui.chatHistoryExportStatus = "已保存到 " + json.path;
+            ui.chatHistoryExportStatus = "已保存到 " + json.fileName;
+            ui.chatHistoryExportFullPath = json.path;
           } else {
             ui.chatHistoryExportStatus = "导出失败：" + (json.error || "未知错误");
           }
