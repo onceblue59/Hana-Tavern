@@ -1,0 +1,611 @@
+diff -ruN '--exclude=.git' '--exclude=node_modules' htv2_preset_orig/lib/message-renderer.js htv2_preset_work/lib/message-renderer.js
+--- htv2_preset_orig/lib/message-renderer.js	2026-06-19 01:33:22.000000000 +0000
++++ htv2_preset_work/lib/message-renderer.js	2026-06-18 17:42:42.193165879 +0000
+@@ -169,9 +169,7 @@
+   if (!Array.isArray(rules) || !rules.length) return out;
+   const active = [...rules].filter(r => r.enabled !== false).sort((a, b) => (a.order || 0) - (b.order || 0));
+   for (const rule of active) {
+-    if (rule.type === "preset") {
+-      out = _applyPreset(rule, out);
+-    } else if (rule.type === "custom") {
++    if (rule.type === "custom") {
+       out = _applyCustom(rule, out);
+     }
+   }
+@@ -317,49 +315,6 @@
+   return false;
+ }
+ 
+-function _isNarration(text) {
+-  const t = text.trim();
+-  if (!t) return false;
+-  if (/[「」『』\u201C\u201D\u2018\u2019""]/.test(t)) return false;
+-  if (/^[\w\u4e00-\u9fff·]+[::]/.test(t)) return false;
+-  if (/[说道问答喊叫嚷呢吧啊哦咦嘿哈]$/.test(t)) return false;
+-  if (t.length < 12 && !t.includes("。")) return false;
+-  return true;
+-}
+-
+-function _applyPreset(rule, text) {
+-  const p = rule.params || {};
+-  switch (rule.preset) {
+-    case "narration-control": {
+-      const density = Number(p.density ?? 0.8);
+-      if (density >= 1) return text;
+-      const paras = text.split(/\n/);
+-      const res = [];
+-      for (const para of paras) {
+-        let content = para;
+-        const hasBracket = /[（(].*[）)]/.test(content);
+-        content = content.replace(/[（(]([^）)]*)[）)]/g, "$1");
+-        content = content.trim();
+-        if (!content) continue;
+-        const isNarration = hasBracket || _isNarration(content);
+-        if (isNarration) {
+-          if (density <= 0) continue;
+-          if (density < 1 && Math.random() > density) continue;
+-          res.push(content);
+-        } else {
+-          res.push(content);
+-        }
+-      }
+-      return res.join("\n");
+-    }
+-    case "blank-compress": {
+-      const max = Number(p.maxLines ?? 2);
+-      return text.replace(/\n{3,}/g, "\n".repeat(max));
+-    }
+-    default: return text;
+-  }
+-}
+-
+ function _applyCustom(rule, text) {
+   const find = String(rule.find || "").trim();
+   if (!find) return text;
+@@ -379,39 +334,6 @@
+   } catch { return text; }
+ }
+ 
+-// ── Preset metadata & rule creation ──
+-
+-const PRESET_META = {
+-  "narration-control": {
+-    name: "旁白风格控制",
+-    description: "自动去括号、控制旁白密度",
+-    params: {
+-      density: { type: "range", min: 0, max: 1, step: 0.1, default: 0.8, label: "旁白密度" }
+-    }
+-  },
+-  "blank-compress": {
+-    name: "空行压缩",
+-    description: "合并连续空行为指定最大行数",
+-    params: {
+-      maxLines: { type: "range", min: 1, max: 5, step: 1, default: 2, label: "最大连续空行" }
+-    }
+-  }
+-};
+-
+-export function getPresetDefs() {
+-  return JSON.parse(JSON.stringify(PRESET_META));
+-}
+-
+-export function createPresetRule(presetName) {
+-  const def = PRESET_META[presetName];
+-  if (!def) throw new Error(`未知预设: ${presetName}`);
+-  const params = {};
+-  for (const [key, spec] of Object.entries(def.params)) {
+-    params[key] = spec.default;
+-  }
+-  return { id: _ruleId(), name: def.name, enabled: true, type: "preset", preset: presetName, params, order: Date.now() };
+-}
+-
+ export function createCustomRule(name = "自定义规则") {
+   return { id: _ruleId(), name, enabled: true, type: "custom", find: "", replace: "{match}", useRegex: false, order: Date.now() };
+ }
+diff -ruN '--exclude=.git' '--exclude=node_modules' htv2_preset_orig/lib/rules.js htv2_preset_work/lib/rules.js
+--- htv2_preset_orig/lib/rules.js	2026-06-19 01:33:22.000000000 +0000
++++ htv2_preset_work/lib/rules.js	2026-06-18 17:42:42.191604942 +0000
+@@ -1,137 +1,8 @@
+ /**
+- * 对话规则引擎
+- * 预设模板 + 自定义查找替换，在显示层处理消息内容
++ * 对话规则工具
++ * 当前 V2 仅保留手动对话规则与正则规则。
+  */
+ 
+-const PRESET_DEFS = {
+-  "narration-control": {
+-    name: "旁白风格控制",
+-    description: "检测叙述段落，调整旁白密度与标记样式",
+-    params: {
+-      density: { type: "range", min: 0, max: 1, step: 0.1, default: 0.8, label: "旁白密度" },
+-      style: {
+-        type: "select",
+-        options: [
+-          { value: "italic", label: "斜体 *标记*" },
+-          { value: "none", label: "无样式" }
+-        ],
+-        default: "italic",
+-        label: "标记样式"
+-      }
+-    },
+-    apply(text, params) {
+-      const density = Number(params.density ?? 0.8);
+-      const style = params.style || "italic";
+-      if (density >= 1 && style === "none") return text;
+-
+-      const paragraphs = text.split(/\n/);
+-      const result = [];
+-      for (const para of paragraphs) {
+-        if (isNarration(para)) {
+-          if (density <= 0) continue; // remove all narration
+-          if (density < 1 && Math.random() > density) continue; // probabilistic drop
+-          if (style === "italic") {
+-            result.push(`*${para}*`);
+-          } else {
+-            result.push(para);
+-          }
+-        } else {
+-          result.push(para);
+-        }
+-      }
+-      return result.join("\n");
+-    }
+-  },
+-
+-  "dialogue-format": {
+-    name: "台词格式化",
+-    description: "统一对话引号格式，可选橙色高亮台词",
+-    params: {
+-      quoteStyle: {
+-        type: "select",
+-        options: [
+-          { value: "「」", label: "「」直角引号" },
+-          { value: '""', label: "\"\" 双引号" },
+-          { value: "none", label: "无引号" }
+-        ],
+-        default: "「」",
+-        label: "引号样式"
+-      },
+-      highlight: {
+-        type: "select",
+-        options: [
+-          { value: "none", label: "无高亮" },
+-          { value: "orange", label: "橙色台词" }
+-        ],
+-        default: "none",
+-        label: "台词高亮"
+-      }
+-    },
+-    apply(text, params) {
+-      const style = params.quoteStyle;
+-      const highlight = params.highlight && params.highlight !== "none";
+-      if ((style == null || style === "none") && !highlight) return text;
+-
+-      const open = (style && style !== "none") ? style[0] : "";
+-      const close = (style && style !== "none") ? (style[1] || style[0]) : "";
+-
+-      // wrap function: apply quote style + optional highlight
+-      const wrap = (content) => {
+-        let result = content;
+-        if (open) result = `${open}${result}${close}`;
+-        if (highlight) result = `\x00RI\x00${result}\x00/RI\x00`;
+-        return result;
+-      };
+-
+-      // normalize various quote pairs to target style
+-      let result = text;
+-      result = result.replace(/「([^」]*)」/g, (_, c) => wrap(c));
+-      result = result.replace(/"([^"]*)"/g, (_, c) => wrap(c));
+-      result = result.replace(/'([^']*)'/g, (_, c) => wrap(c));
+-      return result;
+-    }
+-  },
+-
+-  "blank-compress": {
+-    name: "空行压缩",
+-    description: "合并连续空行为指定最大行数",
+-    params: {
+-      maxLines: { type: "range", min: 1, max: 5, step: 1, default: 2, label: "最大连续空行" }
+-    },
+-    apply(text, params) {
+-      const max = Number(params.maxLines ?? 2);
+-      const blank = "\n".repeat(max + 1);
+-      const replacement = "\n".repeat(max);
+-      // replace 3+ consecutive newlines with max
+-      return text.replace(/\n{3,}/g, replacement);
+-    }
+-  }
+-};
+-
+-/**
+- * Detect if a paragraph is narrative (not dialogue).
+- * Heuristic: paragraphs containing quote markers or dialogue patterns are dialogue.
+- */
+-function isNarration(text) {
+-  const trimmed = text.trim();
+-  if (!trimmed) return false; // blank lines are not narration
+-
+-  // dialogue markers in Chinese RP
+-  const dialogueMarkers = /[「」『』""''""]/;
+-  if (dialogueMarkers.test(trimmed)) return false;
+-
+-  // starts with character name + colon (e.g. "角色名：")
+-  if (/^[\w\u4e00-\u9fff·]+[:：]/.test(trimmed)) return false;
+-
+-  // dialogue verbs at end of paragraph
+-  if (/[说道问答喊叫嚷呢吧啊哦咦嘿哈]$/.test(trimmed)) return false;
+-
+-  // short lines are often dialogue
+-  if (trimmed.length < 12 && !trimmed.includes("。")) return false;
+-
+-  return true;
+-}
+-
+ /**
+  * Generate a stable id for a rule.
+  */
+@@ -140,29 +11,6 @@
+ }
+ 
+ /**
+- * Create a new preset rule with default params.
+- */
+-export function createPresetRule(presetName) {
+-  const def = PRESET_DEFS[presetName];
+-  if (!def) throw new Error(`未知预设: ${presetName}`);
+-
+-  const params = {};
+-  for (const [key, spec] of Object.entries(def.params)) {
+-    params[key] = spec.default;
+-  }
+-
+-  return {
+-    id: ruleId(),
+-    name: def.name,
+-    enabled: true,
+-    type: "preset",
+-    preset: presetName,
+-    params,
+-    order: Date.now()
+-  };
+-}
+-
+-/**
+  * Create a new custom rule.
+  */
+ export function createCustomRule(name = "自定义规则") {
+@@ -178,83 +26,6 @@
+   };
+ }
+ 
+-/**
+- * Get preset definitions for UI rendering.
+- */
+-export function getPresetDefs() {
+-  // Always return fresh metadata (bypasses ESM module cache).
+-  // apply functions are stripped — UI only needs name/description/params.
+-  const meta = {};
+-  for (const [key, def] of Object.entries(PRESET_DEFS)) {
+-    meta[key] = {
+-      name: def.name,
+-      description: def.description,
+-      params: JSON.parse(JSON.stringify(def.params))
+-    };
+-  }
+-  return meta;
+-}
+-
+-/**
+- * Apply a single rule to text.
+- */
+-export function applyRule(rule, text) {
+-  if (!rule.enabled) return text;
+-
+-  if (rule.type === "preset") {
+-    const def = PRESET_DEFS[rule.preset];
+-    if (!def) return text;
+-    return def.apply(text, rule.params || {});
+-  }
+-
+-  if (rule.type === "custom") {
+-    const find = String(rule.find || "").trim();
+-    if (!find) return text;
+-    const replace = String(rule.replace || "{match}");
+-
+-    try {
+-      if (rule.useRegex) {
+-        const flags = "g";
+-        const regex = new RegExp(find, flags);
+-        return text.replace(regex, (...args) => {
+-          let result = replace;
+-          result = result.replace(/\{match\}/g, args[0]);
+-          for (let i = 1; i < args.length - 2; i++) {
+-            result = result.replace(`$${i}`, args[i] || "");
+-          }
+-          return result;
+-        });
+-      } else {
+-        // simple string replacement
+-        const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+-        const regex = new RegExp(escaped, "g");
+-        return text.replace(regex, replace.replace(/\{match\}/g, find));
+-      }
+-    } catch {
+-      return text; // invalid regex or pattern, skip
+-    }
+-  }
+-
+-  return text;
+-}
+-
+-/**
+- * Apply all active rules to text, in order.
+- */
+-export function applyRules(rules, text) {
+-  if (!Array.isArray(rules) || rules.length === 0) return text;
+-
+-  const sorted = [...rules]
+-    .filter((r) => r.enabled)
+-    .sort((a, b) => (a.order || 0) - (b.order || 0));
+-
+-  let result = text;
+-  for (const rule of sorted) {
+-    result = applyRule(rule, result);
+-  }
+-  return result;
+-}
+-
+ export function createDialogueRule({ name = "自定义规则", content = "", enabled = true } = {}) {
+   return {
+     id: ruleId(),
+diff -ruN '--exclude=.git' '--exclude=node_modules' htv2_preset_orig/routes/actions/rule-actions.js htv2_preset_work/routes/actions/rule-actions.js
+--- htv2_preset_orig/routes/actions/rule-actions.js	2026-06-19 01:33:28.000000000 +0000
++++ htv2_preset_work/routes/actions/rule-actions.js	2026-06-18 17:42:42.193628553 +0000
+@@ -1,6 +1,5 @@
+ const { ensureStore, readSettings, writeSettings } = await import("../../lib/store.js");
+ const { field } = await import("./utils.js");
+-const { createPresetRule } = await import("../../lib/message-renderer.js");
+ const {
+   createDialogueRule,
+   createRegexRule,
+@@ -9,7 +8,6 @@
+ } = await import("../../lib/rules.js");
+ 
+ export const actions = new Set([
+-  "add-preset-rule",
+   "add-dialogue-rule",
+   "update-dialogue-rule",
+   "toggle-dialogue-rule",
+@@ -25,17 +23,6 @@
+ export async function handleRuleAction(action, body, ctx = {}) {
+   await ensureStore(ctx);
+ 
+-  if (action === "add-preset-rule") {
+-    const preset = field(body, "preset");
+-    if (!preset) throw new Error("请选择预设类型。");
+-    const settings = await readSettings(ctx);
+-    const rules = [...(settings.dialogueRules || [])];
+-    const rule = createPresetRule(preset);
+-    rules.push(rule);
+-    await writeSettings({ ...settings, dialogueRules: rules }, ctx);
+-    return { type: "ok", text: `已添加预设 ${rule.name}` };
+-  }
+-
+   if (action === "add-dialogue-rule") {
+     const settings = await readSettings(ctx);
+     const rules = [...(settings.dialogueRules || [])].map(normalizeDialogueRule);
+diff -ruN '--exclude=.git' '--exclude=node_modules' htv2_preset_orig/tests/message-renderer.test.mjs htv2_preset_work/tests/message-renderer.test.mjs
+--- htv2_preset_orig/tests/message-renderer.test.mjs	2026-06-19 01:33:28.000000000 +0000
++++ htv2_preset_work/tests/message-renderer.test.mjs	2026-06-18 17:42:42.194386065 +0000
+@@ -7,8 +7,6 @@
+   escapeAttr,
+   renderContent,
+   applyDialogueRules,
+-  getPresetDefs,
+-  createPresetRule,
+   createCustomRule,
+   messageBubble,
+   renderMessages,
+@@ -81,38 +79,6 @@
+   assert.ok(out.includes("侧过头"), "narration after quote preserved");
+ }
+ 
+-// ── applyDialogueRules: narration-control preset ──
+-
+-{
+-  const rules = [createPresetRule("narration-control")];
+-  rules[0].params.density = 0; // remove ALL narration
+-  const input = "（她轻轻叹了口气）\n「你好。」";
+-  const out = applyDialogueRules(rules, input);
+-  // Bracket content removed
+-  assert.ok(!out.includes("轻轻叹"), "brackets stripped with density=0");
+-  // But dialogue should remain (note: RI markers will wrap it)
+-}
+-
+-{
+-  const rules = [createPresetRule("narration-control")];
+-  rules[0].params.density = 1; // keep ALL narration
+-  const input = "（她轻轻叹了口气）\n「你好。」";
+-  const out = applyDialogueRules(rules, input);
+-  // Bracket content stripped (de-bracketing), content preserved
+-  assert.ok(out.includes("轻轻叹"), "de-bracketed content preserved with density=1");
+-}
+-
+-// ── applyDialogueRules: blank-compress preset ──
+-
+-{
+-  const rules = [createPresetRule("blank-compress")];
+-  rules[0].params.maxLines = 1;
+-  const input = "第一段\n\n\n\n第二段";
+-  const out = applyDialogueRules(rules, input);
+-  assert.ok(!out.includes("\n\n\n"), "multiple blank lines compressed");
+-  assert.equal((out.match(/\n/g) || []).length, 1, "single newline left");
+-}
+-
+ // ── applyDialogueRules: custom find/replace ──
+ 
+ {
+@@ -227,14 +193,6 @@
+   assert.ok(html.includes('style="color:orange"'), "dialogue rules applied in renderMessages");
+ }
+ 
+-// ── getPresetDefs ──
+-
+-{
+-  const defs = getPresetDefs();
+-  assert.ok(defs["narration-control"], "narration-control preset exists");
+-  assert.ok(defs["blank-compress"], "blank-compress preset exists");
+-}
+-
+ // ── avatar helpers ──
+ 
+ {
+diff -ruN '--exclude=.git' '--exclude=node_modules' htv2_preset_orig/tests/rule-test.mjs htv2_preset_work/tests/rule-test.mjs
+--- htv2_preset_orig/tests/rule-test.mjs	2026-06-19 01:33:30.000000000 +0000
++++ htv2_preset_work/tests/rule-test.mjs	2026-06-18 17:42:42.194540219 +0000
+@@ -1,106 +1,7 @@
+-// quick test: apply dialogue-format rule with highlight=orange
+-// isolated from ESM cache — inline the logic directly
++// quick test: automatic dialogue highlighting without legacy preset rules
+ 
+-function escapeHtml(value) {
+-  return String(value ?? "")
+-    .replace(/&/g, "&amp;")
+-    .replace(/</g, "&lt;")
+-    .replace(/>/g, "&gt;")
+-    .replace(/"/g, "&quot;")
+-    .replace(/'/g, "&#39;");
+-}
+-
+-function _isNarration(text) {
+-  const t = text.trim();
+-  if (!t) return false;
+-  if (/[「」『』""''""]/.test(t)) return false;
+-  if (/^[\w\u4e00-\u9fff·]+[:：]/.test(t)) return false;
+-  if (/[说道问答喊叫嚷呢吧啊哦咦嘿哈]$/.test(t)) return false;
+-  if (t.length < 12 && !t.includes("。")) return false;
+-  return true;
+-}
+-
+-function applyDialogueRules(rules, text) {
+-  if (!Array.isArray(rules) || !rules.length) return text;
+-  const active = [...rules].filter(r => r.enabled !== false).sort((a, b) => (a.order || 0) - (b.order || 0));
+-  let out = text;
+-  for (const rule of active) {
+-    if (rule.type === "preset") {
+-      out = _applyPreset(rule, out);
+-    } else if (rule.type === "custom") {
+-      out = _applyCustom(rule, out);
+-    }
+-  }
+-  return out;
+-}
+-
+-function _applyPreset(rule, text) {
+-  const p = rule.params || {};
+-  switch (rule.preset) {
+-    case "narration-control": {
+-      const density = Number(p.density ?? 0.8);
+-      const style = p.style || "italic";
+-      if (density >= 1 && style === "none") return text;
+-      const paras = text.split(/\n/);
+-      const res = [];
+-      for (const para of paras) {
+-        if (_isNarration(para)) {
+-          if (density <= 0) continue;
+-          if (density < 1 && Math.random() > density) continue;
+-          res.push(style === "italic" ? `*${para}*` : para);
+-        } else {
+-          res.push(para);
+-        }
+-      }
+-      return res.join("\n");
+-    }
+-    case "dialogue-format": {
+-      const style = p.quoteStyle;
+-      const hl = p.highlight && p.highlight !== "none";
+-      if ((style == null || style === "none") && !hl) return text;
+-      const open = (style && style !== "none") ? style[0] : "";
+-      const close = (style && style !== "none") ? (style[1] || style[0]) : "";
+-      const wrap = (c) => {
+-        let r = c;
+-        if (open) r = open + r + close;
+-        if (hl) r = "\u200BRI\u200B" + r + "\u200B/RI\u200B";
+-        return r;
+-      };
+-      let result = text;
+-      result = result.replace(/「([^」]*)」/g, (_, c) => wrap(c));
+-      result = result.replace(/"([^"]*)"/g, (_, c) => wrap(c));
+-      result = result.replace(/'([^']*)'/g, (_, c) => wrap(c));
+-      return result;
+-    }
+-    default: return text;
+-  }
+-}
+-
+-function _applyCustom(rule, text) {
+-  return text;
+-}
+-
+-function renderContent(text) {
+-  let out = escapeHtml(text);
+-  out = out.replace(/\u200BRI\u200B/g, '<span style="color:orange">');
+-  out = out.replace(/\u200B\/RI\u200B/g, '</span>');
+-  out = out.replace(/\n/g, "<br>");
+-  return out;
+-}
+-
+-// --- test ---
+-
+-const rule = {
+-  id: "test",
+-  name: "台词格式化",
+-  enabled: true,
+-  type: "preset",
+-  preset: "dialogue-format",
+-  params: {
+-    quoteStyle: '""',
+-    highlight: "orange"
+-  }
+-};
++import assert from "node:assert/strict";
++import { applyDialogueRules, renderContent } from "../lib/message-renderer.js";
+ 
+ const testInputs = [
+   '你好，"今天天气真好"，我们去散步吧。',
+@@ -110,9 +11,9 @@
+   '"第一句"然后是"第二句"。'
+ ];
+ 
+-console.log("=== 规则测试 ===\n");
++console.log("=== 台词格式化测试 ===\n");
+ for (const input of testInputs) {
+-  const raw = applyDialogueRules([rule], input);
++  const raw = applyDialogueRules([], input);
+   const rendered = renderContent(raw);
+   console.log("输入:", input);
+   console.log("规则后:", JSON.stringify(raw));
+@@ -120,11 +21,15 @@
+   console.log("");
+ }
+ 
+-// Check if zero-width space markers survived
+-const sample = applyDialogueRules([rule], '"测试一下"');
++const quoted = applyDialogueRules([], '"测试一下"');
++assert.ok(quoted.includes("\u200BRI\u200B"), "quoted dialogue gets RI marker");
++assert.ok(quoted.includes("\u200B/RI\u200B"), "quoted dialogue gets closing RI marker");
++
++const narration = applyDialogueRules([], "她慢慢走到窗边，望着远方的天空，眼神有些落寞。");
++assert.ok(!narration.includes("\u200BRI\u200B"), "pure narration is not highlighted");
++
+ console.log("=== 标记检测 ===");
+-console.log("raw length:", sample.length);
+-console.log("contains ​RI​:", sample.includes("\u200BRI\u200B"));
+-console.log("contains ​/RI​:", sample.includes("\u200B/RI\u200B"));
+-console.log("raw (escaped for display):");
+-console.log(JSON.stringify(sample));
++console.log("raw length:", quoted.length);
++console.log("contains RI:", quoted.includes("\u200BRI\u200B"));
++console.log("contains /RI:", quoted.includes("\u200B/RI\u200B"));
++console.log(JSON.stringify(quoted));

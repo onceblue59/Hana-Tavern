@@ -7,8 +7,6 @@ import {
   escapeAttr,
   renderContent,
   applyDialogueRules,
-  getPresetDefs,
-  createPresetRule,
   createCustomRule,
   messageBubble,
   renderMessages,
@@ -79,38 +77,6 @@ import {
   const out = applyDialogueRules([], input);
   // The unquoted part (narration after the speaker marker) should remain
   assert.ok(out.includes("侧过头"), "narration after quote preserved");
-}
-
-// ── applyDialogueRules: narration-control preset ──
-
-{
-  const rules = [createPresetRule("narration-control")];
-  rules[0].params.density = 0; // remove ALL narration
-  const input = "（她轻轻叹了口气）\n「你好。」";
-  const out = applyDialogueRules(rules, input);
-  // Bracket content removed
-  assert.ok(!out.includes("轻轻叹"), "brackets stripped with density=0");
-  // But dialogue should remain (note: RI markers will wrap it)
-}
-
-{
-  const rules = [createPresetRule("narration-control")];
-  rules[0].params.density = 1; // keep ALL narration
-  const input = "（她轻轻叹了口气）\n「你好。」";
-  const out = applyDialogueRules(rules, input);
-  // Bracket content stripped (de-bracketing), content preserved
-  assert.ok(out.includes("轻轻叹"), "de-bracketed content preserved with density=1");
-}
-
-// ── applyDialogueRules: blank-compress preset ──
-
-{
-  const rules = [createPresetRule("blank-compress")];
-  rules[0].params.maxLines = 1;
-  const input = "第一段\n\n\n\n第二段";
-  const out = applyDialogueRules(rules, input);
-  assert.ok(!out.includes("\n\n\n"), "multiple blank lines compressed");
-  assert.equal((out.match(/\n/g) || []).length, 1, "single newline left");
 }
 
 // ── applyDialogueRules: custom find/replace ──
@@ -225,14 +191,6 @@ import {
   const html = renderMessages(chat, character, {});
   // The RI markers should be rendered as orange spans via renderContent
   assert.ok(html.includes('style="color:orange"'), "dialogue rules applied in renderMessages");
-}
-
-// ── getPresetDefs ──
-
-{
-  const defs = getPresetDefs();
-  assert.ok(defs["narration-control"], "narration-control preset exists");
-  assert.ok(defs["blank-compress"], "blank-compress preset exists");
 }
 
 // ── avatar helpers ──

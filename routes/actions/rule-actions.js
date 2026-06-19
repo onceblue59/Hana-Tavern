@@ -1,6 +1,5 @@
 const { ensureStore, readSettings, writeSettings } = await import("../../lib/store.js");
 const { field } = await import("./utils.js");
-const { createPresetRule } = await import("../../lib/message-renderer.js");
 const {
   createDialogueRule,
   createRegexRule,
@@ -9,7 +8,6 @@ const {
 } = await import("../../lib/rules.js");
 
 export const actions = new Set([
-  "add-preset-rule",
   "add-dialogue-rule",
   "update-dialogue-rule",
   "toggle-dialogue-rule",
@@ -24,17 +22,6 @@ export const actions = new Set([
 
 export async function handleRuleAction(action, body, ctx = {}) {
   await ensureStore(ctx);
-
-  if (action === "add-preset-rule") {
-    const preset = field(body, "preset");
-    if (!preset) throw new Error("请选择预设类型。");
-    const settings = await readSettings(ctx);
-    const rules = [...(settings.dialogueRules || [])];
-    const rule = createPresetRule(preset);
-    rules.push(rule);
-    await writeSettings({ ...settings, dialogueRules: rules }, ctx);
-    return { type: "ok", text: `已添加预设 ${rule.name}` };
-  }
 
   if (action === "add-dialogue-rule") {
     const settings = await readSettings(ctx);
