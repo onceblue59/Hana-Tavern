@@ -2496,7 +2496,7 @@
           var res = await fetch(routeUrl("/chat-export/save"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatIds: ids }) });
           var json = await res.json();
           if (json.ok) {
-            ui.chatHistoryExportStatus = "已保存到 " + json.path;
+            ui.chatHistoryExportStatus = "已保存到 " + (json.fileName || "导出目录");
             ui.chatHistoryExportFullPath = json.path;
           } else {
             ui.chatHistoryExportStatus = "导出失败：" + (json.error || "未知错误");
@@ -2514,7 +2514,21 @@
       var input = app.querySelector("[data-chat-history-import-input]");
       if (btn && input) {
         btn.addEventListener("click", function(e){ e.preventDefault(); input.click(); });
-        input.addEventListener("change", function(){ if (!input.files || !input.files[0]) return; run(async function(){ mergeActionState(await pageAction("import-chat", { chatJson: await readTextFile(input.files[0]) })); input.value = ""; ui.modal = null; ui.tab = "single"; await reload(); }); });
+        input.addEventListener("change", function(){
+          if (!input.files || !input.files[0]) return;
+          run(async function(){
+            var data = await pageAction("import-chat", { chatJson: await readTextFile(input.files[0]) });
+            mergeActionState(data);
+            input.value = "";
+            var result = data.actionData && data.actionData.importResult;
+            var count = result && Number(result.count) || 0;
+            ui.chatHistoryExportStatus = count ? ("已导入 " + count + " 条聊天记录。") : "导入完成。";
+            ui.chatHistoryExportFullPath = "";
+            ui.modal = { type: "chat-history" };
+            ui.tab = "single";
+            await reload();
+          });
+        });
       }
     })();
     ;(function(){
@@ -2525,7 +2539,7 @@
           var res = await fetch(routeUrl("/room-export/save"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ roomId: boot.activeRoom.id }) });
           var json = await res.json();
           if (json.ok) {
-            ui.chatHistoryExportStatus = "已保存到 " + json.path;
+            ui.chatHistoryExportStatus = "已保存到 " + (json.fileName || "导出目录");
             ui.chatHistoryExportFullPath = json.path;
           } else {
             ui.chatHistoryExportStatus = "导出失败：" + (json.error || "未知错误");

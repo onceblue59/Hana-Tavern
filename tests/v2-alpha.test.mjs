@@ -13,7 +13,7 @@ import registerWidgetRoutes from "../routes/widget-routes.js";
 import registerAssetRoutes from "../routes/asset-routes.js";
 import { ensureStore, resetPaths, writeState, readState, paths, writeJson } from "../lib/store.js";
 import { createCharacter } from "../lib/characters.js";
-import { createChat, writeChat } from "../lib/chats.js";
+import { createChat, writeChat, listChatsForCharacter } from "../lib/chats.js";
 import { createRoom, writeRoom } from "../lib/rooms.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -100,6 +100,50 @@ async function text(res) {
   assert.ok(html.includes("window.__HANA_TAVERN_WIDGET__=true"), "widget boots compact app");
   assert.ok(html.includes('postMessage({source:"hana-plugin",type:"ready"}'), "widget sends early ready message");
   console.log("  GET /widget V2 shell: ok");
+}
+
+
+{
+  const ctx = await createCtx();
+  await ensureStore(ctx);
+  const character = await createCharacter({ name: "导入角色", prompt: "test" }, ctx);
+  const activeChat = await createChat(character, ctx);
+  await writeState({ activeCharacterId: character.id, activeChatId: activeChat.id, activeMode: "single" }, ctx);
+  const app = await createApp(ctx);
+  const exported = {
+    kind: "HanaChatExport",
+    version: 1,
+    chats: [
+      {
+        id: "old-chat-1",
+        characterId: character.id,
+        characterName: character.name,
+        title: "旧记录一",
+        messages: [{ id: "m-old-1", role: "user", content: "第一条导入记录", createdAt: "2026-06-19T00:00:00.000Z" }]
+      },
+      {
+        id: "old-chat-empty",
+        characterId: character.id,
+        characterName: character.name,
+        title: "空白旧记录",
+        messages: []
+      }
+    ]
+  };
+  const fd = new FormData();
+  fd.set("action", "import-chat");
+  fd.set("ajax", "1");
+  fd.set("chatJson", JSON.stringify(exported));
+  const res = await app.request("http://localhost/page", { method: "POST", body: fd });
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.data.actionData.importResult.count, 2);
+  assert.equal(json.data.state.activeChat.id, activeChat.id, "import does not auto-switch away from current chat");
+  const chats = await listChatsForCharacter(character.id, ctx);
+  assert.equal(chats.length, 3, "active chat plus two imported records are visible");
+  assert.equal((await readState(ctx)).activeChatId, activeChat.id, "import keeps current active chat state");
+  console.log("  POST /page action=import-chat keeps modal-friendly state and imports all records: ok");
 }
 
 {

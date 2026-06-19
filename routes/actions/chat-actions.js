@@ -102,18 +102,32 @@ export async function handleChatAction(action, body, ctx = {}) {
     for (let i = 0; i < sources.length; i++) {
       const source = sources[i];
       try {
-        const charId = source.characterId || defaultCharId;
-        const character = await getCharacter(charId, ctx);
-        if (!character) { ctx.log?.info?.("[tavern] import-chat skip: character not found", charId); continue; }
-        const messages = normalizeImportedMessages(source?.messages || []);
-        if (!messages.length) { ctx.log?.info?.("[tavern] import-chat skip: no messages", source?.id); continue; }
-        const chat = await createChat(character, ctx);
+        if (!source || typeof source !== "object") continue;
+        const sourceCharId = String(source.characterId || "").trim();
+        const fallbackCharId = String(defaultCharId || "").trim();
+        let character = sourceCharId ? await getCharacter(sourceCharId, ctx) : null;
+        if (!character && fallbackCharId && sourceCharId !== fallbackCharId) {
+          character = await getCharacter(fallbackCharId, ctx);
+        }
+        if (!character) {
+          ctx.log?.info?.("[tavern] import-chat skip: character not found", sourceCharId || fallbackCharId || source?.id);
+          continue;
+        }
+        const rawMessages = Array.isArray(source?.messages) ? source.messages : [];
+        const messages = normalizeImportedMessages(rawMessages);
+        const hasChatShape = rawMessages.length > 0 || source?.id || source?.title || source?.createdAt || source?.updatedAt;
+        if (!hasChatShape) { ctx.log?.info?.("[tavern] import-chat skip: invalid source", source?.id); continue; }
+        const stamp = nowIso();
         const imported = {
-          ...chat,
+          id: createId(`${character.name}-import-chat-${i + 1}`),
+          characterId: character.id,
+          characterName: character.name,
           title: String(source?.title || `${character.name} / 导入 ${new Date().toLocaleString("zh-CN", { hour12: false })}`),
+          contextMemory: source?.contextMemory && typeof source.contextMemory === "object" ? source.contextMemory : {},
+          loadedWorldBookIds: Array.isArray(source?.loadedWorldBookIds) ? source.loadedWorldBookIds : [],
           messages,
-          contextMemory: source?.contextMemory || {},
-          updatedAt: nowIso()
+          createdAt: source?.createdAt || stamp,
+          updatedAt: stamp
         };
         await writeChat(imported, ctx);
         importedChats.push(imported);
@@ -122,25 +136,26 @@ export async function handleChatAction(action, body, ctx = {}) {
       }
     }
     if (!importedChats.length) throw new Error("未找到可导入的聊天记录。");
-    const last = importedChats[importedChats.length - 1];
-    const character = await getCharacter(last.characterId || defaultCharId, ctx);
-    if (!character) throw new Error("请先选择角色后再导入聊天记录。");
-    await writeState({
-      ...state,
-      ...setSessionUpdate({ type: "single", id: character.id }, { chatId: last.id })
-    }, ctx);
+    const currentCharacterId = defaultCharId || importedChats[0]?.characterId || "";
+    const character = currentCharacterId ? await getCharacter(currentCharacterId, ctx) : null;
     const settings = await readSettings(ctx);
-    const chats = await listChatsForCharacter(character.id, ctx);
+    const chats = character ? await listChatsForCharacter(character.id, ctx) : [];
+    const activeChat = state.activeChatId ? await getChat(state.activeChatId, ctx) : null;
     return {
       type: "ajax-ok",
       data: {
-        chat: last,
+        chat: activeChat,
         character,
         chats,
-        activeChatId: last.id,
-        activeCharacterId: character.id,
-        messages: enrichMessages(last.messages || [], settings),
-        renderContext: createRenderContext(character, settings)
+        activeChatId: state.activeChatId || null,
+        activeCharacterId: character?.id || state.activeCharacterId || null,
+        messages: enrichMessages(activeChat?.messages || [], settings),
+        renderContext: createRenderContext(character, settings),
+        importResult: {
+          count: importedChats.length,
+          chatIds: importedChats.map((chat) => chat.id),
+          chats: importedChats.map((chat) => ({ id: chat.id, title: chat.title, characterId: chat.characterId }))
+        }
       }
     };
   }
