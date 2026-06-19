@@ -92,38 +92,49 @@ export async function handleChatAction(action, body, ctx = {}) {
 
   if (action === "import-chat") {
     const state = await readState(ctx);
-    const character = await getCharacter(field(body, "characterId") || state.activeCharacterId, ctx);
-    if (!character) throw new Error("请先选择角色后再导入聊天记录。");
+    const defaultCharId = field(body, "characterId") || state.activeCharacterId;
     const raw = field(body, "chatJson");
     if (!raw) throw new Error("导入内容为空。");
     let parsed;
     try { parsed = JSON.parse(raw); } catch { throw new Error("聊天记录 JSON 格式无效。"); }
-    const source = Array.isArray(parsed?.chats) ? parsed.chats[0] : (parsed?.chat || parsed);
-    const messages = normalizeImportedMessages(parsed?.messages || source?.messages || []);
-    const chat = await createChat(character, ctx);
-    const imported = {
-      ...chat,
-      title: String(source?.title || parsed?.title || `${character.name} / 导入 ${new Date().toLocaleString("zh-CN", { hour12: false })}`),
-      messages,
-      contextMemory: source?.contextMemory || parsed?.contextMemory || {},
-      updatedAt: nowIso()
-    };
-    await writeChat(imported, ctx);
+    const sources = Array.isArray(parsed?.chats) ? parsed.chats : (parsed?.chat ? [parsed.chat] : [parsed]);
+    const importedChats = [];
+    for (const source of sources) {
+      const charId = source.characterId || defaultCharId;
+      const character = await getCharacter(charId, ctx);
+      if (!character) continue;
+      const messages = normalizeImportedMessages(source?.messages || []);
+      if (!messages.length) continue;
+      const chat = await createChat(character, ctx);
+      const imported = {
+        ...chat,
+        title: String(source?.title || `${character.name} / 导入 ${new Date().toLocaleString("zh-CN", { hour12: false })}`),
+        messages,
+        contextMemory: source?.contextMemory || {},
+        updatedAt: nowIso()
+      };
+      await writeChat(imported, ctx);
+      importedChats.push(imported);
+    }
+    if (!importedChats.length) throw new Error("未找到可导入的聊天记录。");
+    const last = importedChats[importedChats.length - 1];
+    const character = await getCharacter(last.characterId || defaultCharId, ctx);
+    if (!character) throw new Error("请先选择角色后再导入聊天记录。");
     await writeState({
       ...state,
-      ...setSessionUpdate({ type: "single", id: character.id }, { chatId: imported.id })
+      ...setSessionUpdate({ type: "single", id: character.id }, { chatId: last.id })
     }, ctx);
     const settings = await readSettings(ctx);
     const chats = await listChatsForCharacter(character.id, ctx);
     return {
       type: "ajax-ok",
       data: {
-        chat: imported,
+        chat: last,
         character,
         chats,
-        activeChatId: imported.id,
+        activeChatId: last.id,
         activeCharacterId: character.id,
-        messages: enrichMessages(imported.messages || [], settings),
+        messages: enrichMessages(last.messages || [], settings),
         renderContext: createRenderContext(character, settings)
       }
     };

@@ -148,9 +148,11 @@ export default function registerAssetRoutes(app, ctx = {}) {
         if (chat) chats.push(chat);
       }
       if (!chats.length) return c.json({ ok: false, error: "未找到可导出的聊天记录" }, 404);
+      const names = [...new Set(chats.map(c => c.characterName).filter(Boolean))];
+      const nameString = names.length ? safeExportFileName(names.join("-"), "chat") : `${chats.length}条`;
       const fileName = chats.length === 1
         ? `hana-chat-${safeExportFileName(chats[0].title || chats[0].characterName || chats[0].id, "chat")}.json`
-        : `hana-chat-export-${exportStamp()}.json`;
+        : `hana-chat-${nameString}-${chats.length}条-${exportStamp()}.json`;
       const filePath = await writeExportFile(ctx, fileName, chatExportJsonBuffer(chats));
       ctx.log?.info?.("[tavern] chat export saved", filePath);
       return c.json({ ok: true, path: filePath, fileName, count: chats.length });
