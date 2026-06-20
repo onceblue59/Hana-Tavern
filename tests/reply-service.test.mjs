@@ -14,6 +14,7 @@ import {
   buildReplyMessagesUpTo,
   callModelAPI,
   streamModelAPI,
+  generateReply,
   generateAndAppendReply,
   regenerateLastReply
 } from "../lib/reply-service.js";
@@ -244,6 +245,32 @@ await writeState(state, ctx);
   assert.ok(msgs[0].content.startsWith("核心行为准则"), "dialogue rules injected at top of system prompt");
   assert.ok(msgs[0].content.includes("- 严禁替玩家做决定。"), "enabled rule content injected");
   assert.ok(!msgs[0].content.includes("不要出现"), "disabled rule excluded");
+}
+
+
+{
+  let capturedPrompt = "";
+  const settings = {
+    userName: "星殇",
+    userPersona: "一个工程师",
+    dialogueRules: [
+      { id: "sample-rule", name: "样本文本规则", content: "严格保持慢节奏。", enabled: true }
+    ]
+  };
+  const reply = await generateReply({
+    character,
+    chat: baseChat,
+    settings,
+    ctx,
+    sampleText: async (prompt) => {
+      capturedPrompt = prompt;
+      return "样本回复";
+    }
+  });
+  assert.equal(reply, "样本回复", "sampleText route returns model text");
+  assert.ok(capturedPrompt.includes("核心行为准则"), "sampleText fallback includes dialogue rule section");
+  assert.ok(capturedPrompt.includes("严格保持慢节奏。"), "sampleText fallback includes enabled dialogue rule content");
+  assert.ok(capturedPrompt.includes("用户设定"), "sampleText fallback includes user persona section");
 }
 
 {

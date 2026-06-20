@@ -33,3 +33,20 @@ console.log("raw length:", quoted.length);
 console.log("contains RI:", quoted.includes("\u200BRI\u200B"));
 console.log("contains /RI:", quoted.includes("\u200B/RI\u200B"));
 console.log(JSON.stringify(quoted));
+
+// ── Regex post-processing rules ──
+{
+  const { applyRegexRules, normalizeRegexRule, decodeRegexReplacementEscapes } = await import("../lib/rules.js");
+  assert.equal(decodeRegexReplacementEscapes("\\r\\n$1\\n"), "\n$1\n", "replacement escape sequences decode to real whitespace");
+  assert.equal(
+    applyRegexRules([{ enabled: true, scope: "ai", search: "A+", replace: "X\\n" }], "AA", "ai"),
+    "X\n",
+    "regex replacement \\n is decoded before applying"
+  );
+  assert.equal(normalizeRegexRule({ scope: "all" }).scope, "all", "regex scope all is preserved");
+  assert.equal(
+    applyRegexRules([{ enabled: true, scope: "all", search: "坏词", replace: "好词" }], "坏词", "user"),
+    "好词",
+    "scope all applies to user text"
+  );
+}

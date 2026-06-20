@@ -289,7 +289,7 @@ async function text(res) {
 {
   const js = await fs.readFile(path.join(pluginDir, "assets", "v2-app.js"), "utf8");
   const editStart = js.indexOf('var f = app.querySelector("[data-edit-message-form]")');
-  const editEnd = js.indexOf('var f = app.querySelector("[data-save-settings]")');
+  const editEnd = js.indexOf('app.querySelectorAll("[data-save-settings]")');
   const editBlock = js.slice(editStart, editEnd);
   assert.ok(editStart >= 0 && editEnd > editStart, "edit-message submit handler is present");
   assert.match(

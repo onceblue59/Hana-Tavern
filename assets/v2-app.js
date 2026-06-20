@@ -108,7 +108,8 @@
     worldBookExportStatus: "",
     chatHistoryExportStatus: "",
     chatHistoryExportFullPath: "",
-    pendingTheme: ""
+    pendingTheme: "",
+    modelDraft: null
   };
 
   function h(value) {
@@ -386,6 +387,29 @@
   }
   function postPath() { return isWidget ? "/widget" : "/page"; }
 
+  function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj || {}, key);
+  }
+  function formValue(form, name) {
+    var el = form && form.querySelector ? form.querySelector('[name="' + name + '"]') : null;
+    return el ? String(el.value || "") : "";
+  }
+  function captureModelSettingsForm(form) {
+    if (!form || !form.querySelector || !form.querySelector('[name="baseUrl"]')) return;
+    ui.modelDraft = {
+      baseUrl: formValue(form, "baseUrl"),
+      apiKey: formValue(form, "apiKey"),
+      model: formValue(form, "model"),
+      systemLanguage: formValue(form, "systemLanguage") || "zh-CN"
+    };
+  }
+  function modelDraftValue(settings, name, fallback) {
+    var draft = ui.modelDraft || {};
+    if (hasOwn(draft, name)) return draft[name];
+    if (settings && hasOwn(settings, name)) return settings[name];
+    return fallback || "";
+  }
+
   function readTextFile(file) {
     return new Promise(function(resolve, reject){
       var reader = new FileReader();
@@ -556,7 +580,25 @@
     fd.set("action", action);
     fd.set("ajax", "1");
 
-    var res = await fetch(routeUrl(postPath()), { method: "POST", body: fd });
+    // Hana webview 拦截 multipart/form-data 的 fetch，改用 urlencoded
+    var hasFile = false;
+    for (var pair of fd.entries()) {
+      if (typeof pair[1] !== "string") { hasFile = true; break; }
+    }
+    var body;
+    var headers = {};
+    if (hasFile) {
+      body = fd;
+    } else {
+      var params = new URLSearchParams();
+      for (var pair of fd.entries()) {
+        params.append(pair[0], pair[1]);
+      }
+      body = params.toString();
+      headers["Content-Type"] = "application/x-www-form-urlencoded";
+    }
+
+    var res = await fetch(routeUrl(postPath()), { method: "POST", headers: headers, body: body });
     var json;
     try { json = await res.json(); } catch (_) { json = { ok: false, error: "响应不是 JSON。" }; }
     if (!json.ok) throw new Error(json.error || ("HTTP " + res.status));
@@ -589,6 +631,38 @@
       .replace(/\u200BRI\u200B/g, '<span class="dialogue-highlight">')
       .replace(/\u200B\/RI\u200B/g, '</span>')
       .replace(/\n/g, "<br>");
+  }
+  function decodeRegexReplacementEscapes(value) {
+    return String(value || "")
+      .replace(/\\r\\n/g, "\n")
+      .replace(/\\n\\r/g, "\n")
+      .replace(/\\r/g, "\n")
+      .replace(/\\n/g, "\n")
+      .replace(/\\t/g, "\t");
+  }
+  function applyRegexPreviewText(text, search, replace) {
+    var pattern = String(search || "");
+    if (!pattern.trim()) return String(text || "");
+    return String(text || "").replace(new RegExp(pattern, "gm"), decodeRegexReplacementEscapes(replace));
+  }
+  function bindRegexRulePreview(form) {
+    if (!form) return;
+    var search = form.querySelector('[name="regexSearch"]');
+    var replace = form.querySelector('[name="regexReplace"]');
+    var testText = form.querySelector('[name="testText"]');
+    var preview = form.querySelector('[data-regex-preview]');
+    if (!search || !replace || !testText || !preview) return;
+    var update = function(){
+      try {
+        preview.value = applyRegexPreviewText(testText.value, search.value, replace.value);
+        preview.classList.remove("error");
+      } catch (error) {
+        preview.value = "正则错误：" + (error && error.message || String(error));
+        preview.classList.add("error");
+      }
+    };
+    [search, replace, testText].forEach(function(el){ el.addEventListener("input", update); });
+    update();
   }
   function messageText(message) { return String((message && (message.displayContent != null ? message.displayContent : message.content)) || ""); }
   function messageVersions(message) {
@@ -1105,9 +1179,11 @@
 
   function renderComposerMenu(mode, disabled) {
     var modeButtons = '<div class="composer-menu-segment"><button type="button" class="' + (ui.inputMode !== "narration" ? 'active' : '') + '" data-set-input-mode="character">角色</button><button type="button" class="' + (ui.inputMode === "narration" ? 'active narration' : '') + '" data-set-input-mode="narration">旁白</button></div>';
+    var singleActions = mode === "single" ? '<button type="button" data-single-continue' + disabled + '>继续发言</button>' : '';
     var popup = ui.composerMenuOpen ? '<div class="composer-popup">' +
       '<div class="composer-popup-section"><strong>输入模式</strong>' + modeButtons + '<p>' + (ui.inputMode === "narration" ? '旁白会作为居中叙述写入上下文，不显示为气泡。' : '角色模式保持当前主题输入框，按普通发言发送。') + '</p></div>' +
       '<div class="composer-popup-section"><strong>功能模块</strong>' +
+        singleActions +
         '<button type="button" data-open-context-memory>' + h(summaryEntryLabel()) + '</button>' +
         '<button type="button" data-open-new-act>时光流转 / 新篇章</button>' +
         '<button type="button" data-open-chat-history>聊天记录</button>' +
@@ -1441,15 +1517,24 @@
     var body = "";
     if (modal.type === "model") {
       var s = boot.settings || {};
-      var models = (s.availableModels || []).length ? (s.availableModels || []).map(function(m){ var id = m.id || m.name || String(m); return '<option value="' + attr(id) + '"' + (s.model === id ? ' selected' : '') + '>' + h(m.name || id) + '</option>'; }).join("") : '<option value="' + attr(s.model || '') + '">' + h(s.model || '未获取模型') + '</option>';
+      var selectedModel = modelDraftValue(s, "model", "");
+      var systemLanguage = modelDraftValue(s, "systemLanguage", "zh-CN") || "zh-CN";
+      var modelList = s.availableModels || [];
+      var models = modelList.length ? modelList.map(function(m){
+        var id = m.id || m.name || String(m);
+        return '<option value="' + attr(id) + '"' + (selectedModel === id ? ' selected' : '') + '>' + h(m.name || id) + '</option>';
+      }).join("") : '<option value="' + attr(selectedModel || '') + '">' + h(selectedModel || '未获取模型') + '</option>';
+      if (modelList.length && selectedModel && !modelList.some(function(m){ var id = m.id || m.name || String(m); return id === selectedModel; })) {
+        models = '<option value="' + attr(selectedModel) + '" selected>' + h(selectedModel) + '</option>' + models;
+      }
       title = "⚙️ 模型与API配置";
       body = '<form class="modal-form" data-save-settings>' +
-        '<label>Base URL<input name="baseUrl" value="' + attr(s.baseUrl || '') + '"></label>' +
-        '<label>API Key<input name="apiKey" type="password" value="" placeholder="已设置,留空则不改"></label>' +
+        '<label>Base URL<input name="baseUrl" value="' + attr(modelDraftValue(s, "baseUrl", "")) + '"></label>' +
+        '<label>API Key<input name="apiKey" type="password" value="' + attr((ui.modelDraft && hasOwn(ui.modelDraft, "apiKey")) ? ui.modelDraft.apiKey : "") + '" placeholder="已设置,留空则不改"></label>' +
         '<div class="button-row"><button type="button" class="button" data-test-model>测试连接</button><span class="status-dot ' + attr(ui.modelTestStatus || 'idle') + '" title="' + attr(ui.modelTestMessage || '尚未测试') + '"></span><button type="button" class="button" data-refresh-models>刷新(' + h((s.availableModels || []).length || 0) + ')</button></div>' +
         '<label>Model<select name="model">' + models + '</select></label>' +
-        '<label>语言<select name="systemLanguage"><option value="zh-CN"' + (s.systemLanguage !== 'en' ? ' selected' : '') + '>中文</option><option value="en"' + (s.systemLanguage === 'en' ? ' selected' : '') + '>English</option></select></label>' +
-        '<button class="button primary block">保存模型设置</button></form>';
+        '<label>语言<select name="systemLanguage"><option value="zh-CN"' + (systemLanguage !== 'en' ? ' selected' : '') + '>中文</option><option value="en"' + (systemLanguage === 'en' ? ' selected' : '') + '>English</option></select></label>' +
+        '<button type="submit" class="button primary block">保存模型设置</button></form>';
     } else if (modal.type === "create-room") {
       title = "🏠 开房间";
       var checks = (boot.characters || []).map(function(ch){ return '<label class="room-check"><input type="checkbox" name="member" value="' + attr(ch.id) + '">' + avatar(ch, "small", "character") + '<span>' + h(ch.name) + '</span></label>'; }).join("") || '<div class="empty slim">先创建角色</div>';
@@ -1472,7 +1557,7 @@
         '<label>正则表达式<input name="regexSearch" value="' + attr(rr && rr.search || '') + '"></label>' +
         '<label>替换内容<input name="regexReplace" value="' + attr(rr && rr.replace || '') + '" placeholder="留空表示删除"></label>' +
         '<label>优先级<input name="regexPriority" type="number" value="' + attr(rr && rr.priority || 10) + '"></label>' +
-        '<div class="two-col"><label>输入测试文本<textarea name="testText"></textarea></label><label>实时效果预览<textarea readonly></textarea></label></div>' +
+        '<div class="two-col"><label>输入测试文本<textarea name="testText"></textarea></label><label>实时效果预览<textarea readonly data-regex-preview></textarea></label></div>' +
         '<div class="button-row"><button type="button" class="button" data-close-modal>取消</button><button class="button primary">保存</button></div></form>';
     } else if (modal.type === "context-memory") {
       var ms = boot.settings || {};
@@ -1714,6 +1799,13 @@
     });
     try { await reload(); } catch (_) {}
   }
+  async function continueSingle() {
+    if (!boot.activeCharacter) throw new Error("请先选择角色。");
+    var chatId = boot.activeChat && boot.activeChat.id;
+    if (!chatId) throw new Error("当前没有可继续的聊天。");
+    if (boot.settings && boot.settings.streamEnabled !== false) await streamSingle(chatId);
+    else await generateSingle(chatId);
+  }
   async function streamSingleRegenerate(messageId) {
     var chat = boot.activeChat || {};
     var messages = chat.messages || [];
@@ -1896,10 +1988,10 @@
     }
   }
   async function readSse(action, data, onEvent) {
-    var fd = new FormData();
-    Object.keys(data || {}).forEach(function(key){ if (data[key] != null && data[key] !== "") fd.set(key, data[key]); });
-    fd.set("action", action); fd.set("ajax", "1");
-    var res = await fetch(routeUrl(postPath()), { method: "POST", body: fd });
+    var params = new URLSearchParams();
+    Object.keys(data || {}).forEach(function(key){ if (data[key] != null && data[key] !== "") params.set(key, data[key]); });
+    params.set("action", action); params.set("ajax", "1");
+    var res = await fetch(routeUrl(postPath()), { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: params.toString() });
     if (!res.ok && !(res.headers.get("content-type") || "").includes("text/event-stream")) {
       var json = await res.json().catch(function(){ return null; });
       throw new Error(json && json.error || ("HTTP " + res.status));
@@ -1983,6 +2075,7 @@
     app.querySelectorAll("[data-open-new-act]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "new-act" }; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-open-chat-history]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.modal = { type: "chat-history" }; ui.chatHistoryExportStatus = ""; ui.chatHistoryExportFullPath = ""; ui.composerMenuOpen = false; render(); }); });
     app.querySelectorAll("[data-composer-new-chat]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.composerMenuOpen = false; run(async function(){ if (currentMode() === "room") { mergeActionState(await pageAction("new-room-chat", { roomId: boot.activeRoom && boot.activeRoom.id || "" })); ui.tab = "rooms"; } else { mergeActionState(await pageAction("new-chat", { characterId: boot.activeCharacter && boot.activeCharacter.id || "" })); ui.tab = "single"; } await reload(); }); }); });
+    app.querySelectorAll("[data-single-continue]").forEach(function(btn){ btn.addEventListener("click", function(e){ e.preventDefault(); ui.composerMenuOpen = false; run(async function(){ await continueSingle(); }); }); });
 
     ;(function(){
       var f = app.querySelector("[data-single-composer]");
@@ -2607,8 +2700,20 @@
       });
     })();
     ;(function(){
-      var f = app.querySelector("[data-save-settings]");
-      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); run(async function(){ mergeActionState(await pageAction("save-settings", fd)); ui.modal = null; await reload(); }); });
+      app.querySelectorAll("[data-save-settings]").forEach(function(f){
+        f.addEventListener("submit", function(e){
+          e.preventDefault();
+          e.stopPropagation();
+          captureModelSettingsForm(e.currentTarget);
+          var fd = new FormData(e.currentTarget);
+          run(async function(){
+            mergeActionState(await pageAction("save-settings", fd));
+            ui.modelDraft = null;
+            ui.modal = null;
+            await reload();
+          });
+        });
+      });
     })();
     ;(function(){
       var f = app.querySelector("[data-save-user]");
@@ -2617,8 +2722,11 @@
     ;(function(){
       var btn = app.querySelector("[data-test-model]");
       if (btn) btn.addEventListener("click", function(e){
+        e.preventDefault();
+        e.stopPropagation();
         var f = e.currentTarget.closest("form");
         if (!f) return;
+        captureModelSettingsForm(f);
         var fd = new FormData(f);
         run(async function(){
           ui.modelTestStatus = "testing";
@@ -2638,7 +2746,32 @@
     })();
     ;(function(){
       var btn = app.querySelector("[data-refresh-models]");
-      if (btn) btn.addEventListener("click", function(e){ var f = e.currentTarget.closest("form"); if (!f) return; var fd = new FormData(f); run(async function(){ mergeActionState(await pageAction("refresh-models", fd)); await reload(); ui.modal = { type: "model" }; }); });
+      if (btn) btn.addEventListener("click", function(e){
+        e.preventDefault();
+        e.stopPropagation();
+        var f = e.currentTarget.closest("form");
+        if (!f) return;
+        captureModelSettingsForm(f);
+        var fd = new FormData(f);
+        run(async function(){
+          ui.modelTestStatus = "testing";
+          ui.modelTestMessage = "正在刷新模型列表…";
+          render();
+          try {
+            var data = await pageAction("refresh-models", fd);
+            mergeActionState(data);
+            ui.modelTestStatus = "ok";
+            ui.modelTestMessage = (data.actionData && data.actionData.text) || "模型列表已刷新。";
+            if (ui.modelDraft) ui.modelDraft.apiKey = "";
+            ui.modal = { type: "model" };
+            render();
+          } catch (error) {
+            ui.modelTestStatus = "fail";
+            ui.modelTestMessage = error && (error.message || String(error)) || "刷新失败。";
+            render();
+          }
+        });
+      });
     })();
 
     app.querySelectorAll("[data-toggle-dialogue-rule]").forEach(function(btn){ btn.addEventListener("click", function(e){
@@ -2708,7 +2841,10 @@
     }
     ;(function(){
       var f = app.querySelector("[data-regex-rule-form]");
-      if (f) f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); var action = fd.get("ruleId") ? "update-regex-rule" : "add-regex-rule"; run(async function(){ mergeActionState(await pageAction(action, fd)); ui.modal = null; await reload(); }); });
+      if (f) {
+        bindRegexRulePreview(f);
+        f.addEventListener("submit", function(e){ e.preventDefault(); var fd = new FormData(e.currentTarget); var action = fd.get("ruleId") ? "update-regex-rule" : "add-regex-rule"; run(async function(){ mergeActionState(await pageAction(action, fd)); ui.modal = null; await reload(); }); });
+      }
     })();
 
     var menu = app.querySelector(".plus-menu");
